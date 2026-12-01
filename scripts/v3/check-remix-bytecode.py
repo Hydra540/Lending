@@ -16,8 +16,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -28,21 +30,46 @@ PLACEHOLDER = re.compile(r"__\$[0-9a-fA-F]{34}\$__")
 LINK_ADDR = "11" * 20
 
 
+SOLC_URL = "https://binaries.soliditylang.org/linux-amd64/solc-linux-amd64-v0.7.6+commit.7338295f"
+
+
+def solc_candidates() -> list[Path]:
+    home = Path.home()
+    xdg = Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share"))
+    roots = [
+        Path(os.environ["SOLC"]) if os.environ.get("SOLC") else None,
+        home / ".solc" / "solc-0.7.6",
+        home / ".svm" / "0.7.6" / "solc-0.7.6",
+        home / ".local" / "share" / "svm" / "0.7.6" / "solc-0.7.6",
+        xdg / "svm" / "0.7.6" / "solc-0.7.6",
+        home / ".foundry" / "svm" / "0.7.6" / "solc-0.7.6",
+        home / ".foundry" / "cache" / "solc-0.7.6",
+    ]
+    svm_home = os.environ.get("SVM_HOME")
+    if svm_home:
+        roots.append(Path(svm_home) / "0.7.6" / "solc-0.7.6")
+    return [path for path in roots if path is not None]
+
+
 def find_solc() -> str:
-    env = os.environ.get("SOLC")
-    candidates = []
-    if env:
-        candidates.append(Path(env))
-    candidates.extend(
-        [
-            Path.home() / ".solc" / "solc-0.7.6",
-            Path.home() / ".local" / "share" / "svm" / "0.7.6" / "solc-0.7.6",
-        ]
-    )
-    for path in candidates:
-        if path.is_file():
+    for path in solc_candidates():
+        if path.is_file() and os.access(path, os.X_OK):
             return str(path)
-    raise SystemExit("solc 0.7.6 not found. Set SOLC or run forge build --profile v3 first.")
+    # Foundry's svm directory name differs by version. Search the usual roots only.
+    home = Path.home()
+    xdg = Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share"))
+    for root in (home / ".svm", home / ".local" / "share" / "svm", xdg / "svm", home / ".foundry"):
+        if not root.is_dir():
+            continue
+        for path in root.rglob("solc-0.7.6"):
+            if path.is_file() and os.access(path, os.X_OK):
+                return str(path)
+    dest = home / ".solc" / "solc-0.7.6"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    print(f"downloading solc 0.7.6 to {dest}", file=sys.stderr)
+    urllib.request.urlretrieve(SOLC_URL, dest)
+    dest.chmod(dest.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return str(dest)
 
 
 def solc_version(solc: str) -> str:
