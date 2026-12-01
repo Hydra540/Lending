@@ -455,10 +455,21 @@
 
   function readSlippageBps() {
     const raw = String($("slippageInput").value).trim().replace(",", ".");
-    if (!/^\d+(\.\d+)?$/.test(raw)) throw new Error("Enter a slippage from 0 to 50.");
+    if (!/^\d+(\.\d+)?$/.test(raw)) throw new Error("Enter a slippage from 0 to 5.");
     const percent = Number(raw);
-    if (percent < 0 || percent > 50) throw new Error("Enter a slippage from 0 to 50.");
-    return BigInt(Math.round(percent * 100));
+    if (percent < 0 || percent > 5) throw new Error("Slippage cannot be higher than 5%.");
+    const bps = BigInt(Math.round(percent * 100));
+    if (bps > 500n) throw new Error("Slippage cannot be higher than 5%.");
+    return bps;
+  }
+
+  function decimalsFromChain(value) {
+    if (typeof value === "bigint") {
+      if (value < 0n || value > 36n) return null;
+      return Number(value);
+    }
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 36) return null;
+    return value;
   }
 
   function deadline() {
@@ -828,17 +839,22 @@
     }
     try {
       const contract = new ethers.Contract(address, ERC20_ABI, state.rpc);
-      const [symbol, decimals, name] = await Promise.all([
+      const [symbol, rawDecimals, name] = await Promise.all([
         contract.symbol(),
-        contract.decimals(),
+        contract.decimals().catch(() => null),
         contract.name().catch(() => "Token")
       ]);
+      const decimals = decimalsFromChain(rawDecimals);
+      if (decimals == null) {
+        setStatus("swapStatus", "This token was refused. Decimals must be a whole number from 0 to 36.");
+        return;
+      }
       const token = {
         native: false,
         address: ethers.getAddress(address),
         symbol: String(symbol),
         name: String(name),
-        decimals: Number(decimals),
+        decimals: decimals,
         logoURI: "icons/token.svg"
       };
       if (!state.tokens.some((item) => !item.native && item.address.toLowerCase() === token.address.toLowerCase())) {
@@ -1087,10 +1103,17 @@
   }
 
   function slippageLabel() {
-    const raw = String($("slippageInput").value).trim() || String(V3_CONFIG.defaultSlippagePercent);
-    $("slippageDisplay").textContent = raw + "%";
-    $("slippageSmall").textContent = raw + "% slippage";
-    $("slipDetail").textContent = raw + "%";
+    const msg = $("slippageMsg");
+    try {
+      readSlippageBps();
+      const raw = String($("slippageInput").value).trim() || String(V3_CONFIG.defaultSlippagePercent);
+      $("slippageDisplay").textContent = raw + "%";
+      $("slippageSmall").textContent = raw + "% slippage";
+      $("slipDetail").textContent = raw + "%";
+      if (msg) msg.textContent = "";
+    } catch (error) {
+      if (msg) msg.textContent = error.message;
+    }
   }
 
   function syncButtons() {
@@ -1416,9 +1439,13 @@
     if (state.metaCache[key]) return state.metaCache[key];
     const contract = new ethers.Contract(address, ERC20_ABI, state.rpc);
     let symbol = "TOKEN";
-    let decimals = 18;
     try { symbol = await contract.symbol(); } catch (error) { symbol = "TOKEN"; }
-    try { decimals = Number(await contract.decimals()); } catch (error) { decimals = 18; }
+    let rawDecimals = null;
+    try { rawDecimals = await contract.decimals(); } catch (error) { rawDecimals = null; }
+    const decimals = decimalsFromChain(rawDecimals);
+    if (decimals == null) {
+      throw new Error("Token " + ethers.getAddress(address) + " was refused. Decimals must be a whole number from 0 to 36.");
+    }
     const meta = {
       native: false,
       address: ethers.getAddress(address),
@@ -1464,7 +1491,13 @@
         ids.push(await npm.tokenOfOwnerByIndex(state.user, i));
       }
       const rows = [];
-      for (let i = 0; i < ids.length; i++) rows.push(await readPosition(npm, ids[i]));
+      for (let i = 0; i < ids.length; i++) {
+        try {
+          rows.push(await readPosition(npm, ids[i]));
+        } catch (error) {
+          rows.push({ tokenId: ids[i], refused: explain(error) });
+        }
+      }
       state.positions = rows;
       renderPositions(total > cap);
     } catch (error) {
@@ -1526,6 +1559,10 @@
   function positionCard(position) {
     const card = document.createElement("article");
     card.className = "glass-panel";
+    if (position.refused) {
+      card.textContent = position.refused;
+      return card;
+    }
     const low = formatHumanPrice(position.tickLower, position.meta0.decimals, position.meta1.decimals);
     const high = formatHumanPrice(position.tickUpper, position.meta0.decimals, position.meta1.decimals);
     const rangeState = position.inRange == null ? "—" : (position.inRange ? "In range" : "Out of range");

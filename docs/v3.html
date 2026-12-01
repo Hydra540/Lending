@@ -125,6 +125,8 @@
         <button type="button" id="btnSwitchChain" class="btn-primary" style="margin-left:12px;">Switch to BNB Chain</button>
       </div>
 
+      <p class="v3-note">This page does not create pools. It only works with pools that already exist.</p>
+
       <div class="v3-tabs" role="tablist">
         <button type="button" class="btn-ghost" id="tabSwap" role="tab" aria-selected="true" aria-controls="panelSwap">Swap</button>
         <button type="button" class="btn-ghost" id="tabPositions" role="tab" aria-selected="false" aria-controls="panelPositions">Positions</button>
@@ -150,6 +152,7 @@
               <input id="slippageInput" class="slip-custom" inputmode="decimal" autocomplete="off" value="0.5" aria-label="Custom slippage percent">
             </div>
             <p class="sp-settings-note">The transaction reverts if the price moves against you by more than this. The deadline is 20 minutes. APR is variable, not guaranteed.</p>
+            <p class="v3-note" id="slippageMsg" role="status"></p>
           </div>
 
           <div class="token-input-box-pro">
