@@ -30,7 +30,77 @@ skip = [
     "contracts/VibeSwapCore.sol",
     "contracts/VibeSwapRouter.sol",
     "contracts/sonevibeoracle.sol",
+    # Uniswap V3 is Solidity 0.7.6 with its own optimizer runs. `forge build --profile v3`.
+    "contracts/v3/**",
 ]
+
+# Default read scope is `out/`. The init-code-hash test also reads PoolAddress.sol.
+fs_permissions = [
+    { access = "read", path = "out" },
+    { access = "read", path = "contracts/v3/periphery/contracts/libraries/PoolAddress.sol" },
+]
+
+# Uniswap v3-core tag v1.0.0 and v3-periphery tag v1.3.0.
+# solc 0.7.6, metadata.bytecodeHash = none, EVM istanbul (solc 0.7.6 default).
+# optimizer runs match each repo's hardhat.config.ts, including per-contract overrides:
+#   core (pool, and every contract that deploys it): 800
+#   periphery default: 1_000_000
+#   NonfungiblePositionManager: 2_000
+#   NFTDescriptor and NonfungibleTokenPositionDescriptor (imports NFTDescriptor): 1_000
+[profile.v3]
+src = "contracts/v3"
+out = "out/v3"
+libs = ["lib"]
+solc = "0.7.6"
+auto_detect_solc = false
+optimizer = true
+optimizer_runs = 1000000
+evm_version = "istanbul"
+bytecode_hash = "none"
+remappings = [
+    "@uniswap/v3-core/=contracts/v3/core/",
+    "@uniswap/v2-core/=contracts/v3/dependencies/@uniswap/v2-core/",
+    "@uniswap/lib/=contracts/v3/dependencies/@uniswap/lib/",
+    "@openzeppelin/contracts/=contracts/v3/dependencies/@openzeppelin/contracts/",
+    "base64-sol/=contracts/v3/dependencies/base64-sol/",
+]
+skip = [
+    "test/**",
+    "script/**",
+    "contracts/v3/core/contracts/test/**",
+    "contracts/v3/periphery/contracts/test/**",
+    "contracts/v3/flattened/**",
+    # Pinned @uniswap/v2-core implementations are Solidity 0.5.16. V3Migrator only imports the interface.
+    "contracts/v3/dependencies/@uniswap/v2-core/contracts/UniswapV2Pair.sol",
+    "contracts/v3/dependencies/@uniswap/v2-core/contracts/UniswapV2Factory.sol",
+    "contracts/v3/dependencies/@uniswap/v2-core/contracts/UniswapV2ERC20.sol",
+    "contracts/v3/dependencies/@uniswap/v2-core/contracts/libraries/**",
+    "contracts/v3/dependencies/@uniswap/v2-core/contracts/test/**",
+]
+
+[[profile.v3.additional_compiler_profiles]]
+name = "runs-800"
+optimizer_runs = 800
+
+[[profile.v3.additional_compiler_profiles]]
+name = "runs-2000"
+optimizer_runs = 2000
+
+[[profile.v3.additional_compiler_profiles]]
+name = "runs-1000"
+optimizer_runs = 1000
+
+[[profile.v3.compilation_restrictions]]
+paths = "contracts/v3/core/contracts/UniswapV3Pool.sol"
+optimizer_runs = 800
+
+[[profile.v3.compilation_restrictions]]
+paths = "contracts/v3/periphery/contracts/NonfungiblePositionManager.sol"
+optimizer_runs = 2000
+
+[[profile.v3.compilation_restrictions]]
+paths = "contracts/v3/periphery/contracts/libraries/NFTDescriptor.sol"
+optimizer_runs = 1000
 
 [rpc_endpoints]
 soneium = "https://rpc.soneium.org"
