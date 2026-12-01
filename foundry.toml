@@ -91,12 +91,20 @@ name = "runs-1000"
 optimizer_runs = 1000
 
 [[profile.v3.compilation_restrictions]]
+paths = "contracts/v3/core/contracts/UniswapV3Factory.sol"
+optimizer_runs = 800
+
+[[profile.v3.compilation_restrictions]]
 paths = "contracts/v3/core/contracts/UniswapV3Pool.sol"
 optimizer_runs = 800
 
 [[profile.v3.compilation_restrictions]]
 paths = "contracts/v3/periphery/contracts/NonfungiblePositionManager.sol"
 optimizer_runs = 2000
+
+[[profile.v3.compilation_restrictions]]
+paths = "contracts/v3/periphery/contracts/NonfungibleTokenPositionDescriptor.sol"
+optimizer_runs = 1000
 
 [[profile.v3.compilation_restrictions]]
 paths = "contracts/v3/periphery/contracts/libraries/NFTDescriptor.sol"

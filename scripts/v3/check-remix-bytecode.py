@@ -13,12 +13,14 @@ bytecode must also hash to PoolAddress.POOL_INIT_CODE_HASH.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import stat
 import subprocess
 import sys
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -30,6 +32,9 @@ PLACEHOLDER = re.compile(r"__\$[0-9a-fA-F]{34}\$__")
 LINK_ADDR = "11" * 20
 
 
+# Official linux-amd64 build 0.7.6+commit.7338295f.
+# binaries.soliditylang.org/linux-amd64/list.json builds[].sha256 is this value with a 0x prefix.
+PINNED_SOLC_SHA256 = "bd69ea85427bf2f4da74cb426ad951dd78db9dfdd01d791208eccc2d4958a6bb"
 SOLC_URL = "https://binaries.soliditylang.org/linux-amd64/solc-linux-amd64-v0.7.6+commit.7338295f"
 
 
@@ -51,33 +56,66 @@ def solc_candidates() -> list[Path]:
     return [path for path in roots if path is not None]
 
 
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def require_pinned_solc(path: Path) -> str:
+    """Reject the file unless its bytes are the pinned 0.7.6 binary. No fallback."""
+    if not path.is_file():
+        raise SystemExit(f"solc path is not a file: {path}")
+    digest = sha256_file(path)
+    if digest != PINNED_SOLC_SHA256:
+        raise SystemExit(f"solc sha256 mismatch for {path}: {digest} != {PINNED_SOLC_SHA256}")
+    if not os.access(path, os.X_OK):
+        raise SystemExit(f"pinned solc is not executable: {path}")
+    return str(path)
+
+
 def find_solc() -> str:
     for path in solc_candidates():
-        if path.is_file() and os.access(path, os.X_OK):
-            return str(path)
-    # Foundry's svm directory name differs by version. Search the usual roots only.
+        if not path.exists():
+            continue
+        return require_pinned_solc(path)
     home = Path.home()
     xdg = Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share"))
     for root in (home / ".svm", home / ".local" / "share" / "svm", xdg / "svm", home / ".foundry"):
         if not root.is_dir():
             continue
-        for path in root.rglob("solc-0.7.6"):
-            if path.is_file() and os.access(path, os.X_OK):
-                return str(path)
-    dest = home / ".solc" / "solc-0.7.6"
+        for path in sorted(root.rglob("solc-0.7.6")):
+            if path.is_file():
+                return require_pinned_solc(path)
+    return download_pinned_solc()
+
+
+def download_pinned_solc() -> str:
+    dest = Path.home() / ".solc" / "solc-0.7.6"
     dest.parent.mkdir(parents=True, exist_ok=True)
-    print(f"downloading solc 0.7.6 to {dest}", file=sys.stderr)
-    urllib.request.urlretrieve(SOLC_URL, dest)
+    fd, tmp_name = tempfile.mkstemp(prefix="solc-0.7.6-", suffix=".download", dir=dest.parent)
+    os.close(fd)
+    tmp = Path(tmp_name)
+    try:
+        print(f"downloading solc 0.7.6 to a temp file", file=sys.stderr)
+        request = urllib.request.Request(SOLC_URL, headers={"User-Agent": "sonevibe-solc-pin"})
+        with urllib.request.urlopen(request) as response, tmp.open("wb") as handle:
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                handle.write(chunk)
+        digest = sha256_file(tmp)
+        if digest != PINNED_SOLC_SHA256:
+            raise SystemExit(f"downloaded solc sha256 mismatch: {digest} != {PINNED_SOLC_SHA256}")
+        os.replace(tmp, dest)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     dest.chmod(dest.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    return str(dest)
-
-
-def solc_version(solc: str) -> str:
-    out = subprocess.check_output([solc, "--version"], text=True)
-    for line in out.splitlines():
-        if "Version:" in line:
-            return line.split("Version:", 1)[1].strip()
-    return out.strip()
+    return require_pinned_solc(dest)
 
 
 def compile_sources(solc: str, base: Path, entry: Path, runs: int) -> dict:
@@ -144,10 +182,7 @@ def compare(label: str, compiled: dict, art: dict) -> tuple[bool, int, int]:
 
 def main() -> None:
     solc = find_solc()
-    version = solc_version(solc)
-    if "0.7.6" not in version:
-        raise SystemExit(f"need solc 0.7.6, got {version}")
-    print("solc", version)
+    print("solc", solc, "sha256", PINNED_SOLC_SHA256)
 
     checks = []
 
