@@ -30,6 +30,9 @@ jobs:
       - name: Check Remix bytecode matches the multi-file build
         run: python3 scripts/v3/check-remix-bytecode.py
 
+      - name: Check embedded deployer bytecode matches the V3 build
+        run: python3 scripts/v3/generate-deployer-bytecode.py --check
+
       - name: Test
         env:
           BSC_RPC_URL: ${{ secrets.BSC_RPC_URL }}
