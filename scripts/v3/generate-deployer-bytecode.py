@@ -18,7 +18,10 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -262,6 +265,64 @@ def render(payload: dict) -> str:
     return json.dumps(payload, indent=2) + "\n"
 
 
+PIN_IDS = ["factory", "swapRouter", "nftDescriptor", "tokenDescriptor", "positionManager", "quoterV2"]
+
+
+def cast_bin() -> str:
+    found = shutil.which("cast")
+    if found:
+        return found
+    home = Path.home() / ".foundry" / "bin" / "cast"
+    if home.is_file():
+        return str(home)
+    override = os.environ.get("CAST")
+    if override and Path(override).is_file():
+        return override
+    fail("cast is required to hash creation bytecode")
+
+
+def cast_keccak(data_hex: str) -> str:
+    proc = subprocess.run([cast_bin(), "keccak", data_hex], text=True, capture_output=True)
+    if proc.returncode != 0:
+        fail(proc.stderr.strip() or "cast keccak failed")
+    digest = proc.stdout.strip().lower()
+    if not re.fullmatch(r"0x[0-9a-f]{64}", digest):
+        fail(f"cast keccak returned {digest!r}")
+    return digest
+
+
+def creation_hash(bytecode: str) -> str:
+    """Match deploy.js: hash hex bytecode as bytes, and unlinked text as UTF-8."""
+    body = bytecode[2:] if bytecode.startswith("0x") else bytecode
+    if re.fullmatch(r"[0-9a-fA-F]+", body or ""):
+        encoded = bytecode if bytecode.startswith("0x") else "0x" + body
+    else:
+        encoded = "0x" + bytecode.encode("utf-8").hex()
+    return cast_keccak(encoded)
+
+
+def pinned_hashes(js: str) -> dict[str, str]:
+    block = re.search(r"const PINNED_CREATION_HASH = \{([^}]+)\}", js)
+    if not block:
+        fail("deploy.js is missing PINNED_CREATION_HASH")
+    ids = re.findall(
+        r"(factory|swapRouter|nftDescriptor|tokenDescriptor|positionManager|quoterV2)\s*:\s*\"(0x[0-9a-fA-F]{64})\"",
+        block.group(1),
+    )
+    if [item[0] for item in ids] != PIN_IDS:
+        fail("PINNED_CREATION_HASH must list the six contracts in deploy order")
+    return {name: value.lower() for name, value in ids}
+
+
+def verify_pinned_hashes(payload: dict, js: str) -> None:
+    pins = pinned_hashes(js)
+    for item in payload["contracts"]:
+        actual = creation_hash(item["bytecode"])
+        expected = pins.get(item["id"])
+        if actual != expected:
+            fail(f"{item['name']} creation hash {actual} does not match pinned hash {expected}")
+
+
 def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -341,14 +402,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Generate tools/v3-deployer/bytecode.json from out/v3")
     parser.add_argument("--check", action="store_true", help="fail if the committed bytecode file differs")
     args = parser.parse_args()
-    text = render(build_payload())
+    payload = build_payload()
+    text = render(payload)
     digest = verify_ethers()
+    verify_pinned_hashes(payload, (PAGE / "deploy.js").read_text())
     if args.check:
         current = DEST.read_text() if DEST.is_file() else ""
         if current != text:
             explain_mismatch(current, text)
             raise SystemExit(1)
         print("bytecode.json matches the profile v3 creation bytecode")
+        print("pinned creation hashes match deploy.js")
         print("ethers sha256", digest)
         return
     DEST.parent.mkdir(parents=True, exist_ok=True)
