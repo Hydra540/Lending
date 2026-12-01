@@ -66,8 +66,9 @@
   ];
   const ROUTER_ABI = [
     "function exactInputSingle((address tokenIn, address tokenOut, uint24 fee, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params) payable returns (uint256 amountOut)",
-    "function multicall(uint256 deadline, bytes[] data) payable returns (bytes[] results)",
-    "function unwrapWETH9(uint256 amountMinimum, address recipient) payable"
+    "function multicall(bytes[] data) payable returns (bytes[] results)",
+    "function unwrapWETH9(uint256 amountMinimum, address recipient) payable",
+    "function refundETH() payable"
   ];
   const NPM_ABI = [
     "function balanceOf(address owner) view returns (uint256)",
@@ -76,7 +77,11 @@
     "function mint((address token0, address token1, uint24 fee, int24 tickLower, int24 tickUpper, uint256 amount0Desired, uint256 amount1Desired, uint256 amount0Min, uint256 amount1Min, address recipient, uint256 deadline) params) payable returns (uint256 tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)",
     "function increaseLiquidity((uint256 tokenId, uint256 amount0Desired, uint256 amount1Desired, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) payable returns (uint128 liquidity, uint256 amount0, uint256 amount1)",
     "function decreaseLiquidity((uint256 tokenId, uint128 liquidity, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) payable returns (uint256 amount0, uint256 amount1)",
-    "function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max) params) payable returns (uint256 amount0, uint256 amount1)"
+    "function collect((uint256 tokenId, address recipient, uint128 amount0Max, uint128 amount1Max) params) payable returns (uint256 amount0, uint256 amount1)",
+    "function multicall(bytes[] data) payable returns (bytes[] results)",
+    "function unwrapWETH9(uint256 amountMinimum, address recipient) payable",
+    "function refundETH() payable",
+    "function sweepToken(address token, uint256 amountMinimum, address recipient) payable"
   ];
   const ERC20_ABI = [
     "function allowance(address owner, address spender) view returns (uint256)",
@@ -411,6 +416,11 @@
   // ---------------------------------------------------------------------------
   // Chain, tokens, wallets
   // ---------------------------------------------------------------------------
+  function isWethAddress(address) {
+    if (!isSet(V3_CONFIG.WETH9) || !address) return false;
+    return address.toLowerCase() === V3_CONFIG.WETH9.toLowerCase();
+  }
+
   function routeAddress(token) {
     if (!token) return null;
     if (token.native) return isSet(V3_CONFIG.WETH9) ? ethers.getAddress(V3_CONFIG.WETH9) : null;
@@ -1224,18 +1234,29 @@
       const dl = deadline();
       const nativeIn = !!state.tokenIn.native;
       const nativeOut = !!state.tokenOut.native;
-      let tx;
-      if (nativeOut) {
-        const swapData = router.interface.encodeFunctionData("exactInputSingle", [[
-          inAddr, V3_CONFIG.WETH9, state.fee, V3_CONFIG.SwapRouter, dl, amountIn, minimum, 0
-        ]]);
-        const unwrapData = router.interface.encodeFunctionData("unwrapWETH9", [minimum, state.user]);
-        tx = await router.multicall(dl, [swapData, unwrapData], { value: nativeIn ? amountIn : 0 });
-      } else {
-        tx = await router.exactInputSingle([
-          inAddr, outAddr, state.fee, state.user, dl, amountIn, minimum, 0
-        ], { value: nativeIn ? amountIn : 0 });
-      }
+      const value = nativeIn ? amountIn : 0n;
+      // Official SwapRouter only has multicall(bytes[]). The deadline stays inside exactInputSingle.
+      // Native output is delivered to the router, then unwrapped to the user.
+      // Native input sends msg.value. refundETH returns any BNB the swap does not spend.
+      const calls = [
+        router.interface.encodeFunctionData("exactInputSingle", [[
+          inAddr,
+          nativeOut ? V3_CONFIG.WETH9 : outAddr,
+          state.fee,
+          nativeOut ? V3_CONFIG.SwapRouter : state.user,
+          dl,
+          amountIn,
+          minimum,
+          0
+        ]])
+      ];
+      if (nativeOut) calls.push(router.interface.encodeFunctionData("unwrapWETH9", [minimum, state.user]));
+      if (value > 0n) calls.push(router.interface.encodeFunctionData("refundETH", []));
+      const tx = calls.length === 1
+        ? await router.exactInputSingle([
+            inAddr, outAddr, state.fee, state.user, dl, amountIn, minimum, 0
+          ])
+        : await router.multicall(calls, { value });
       setStatus("swapStatus", "Swap submitted.", tx.hash);
       await tx.wait();
       setStatus("swapStatus", "Swap confirmed.", tx.hash);
@@ -1354,7 +1375,7 @@
         return;
       }
       const npm = new ethers.Contract(V3_CONFIG.NonfungiblePositionManager, NPM_ABI, state.signer);
-      const tx = await npm.mint([
+      const mintArgs = [
         plan.pair.token0,
         plan.pair.token1,
         state.fee,
@@ -1366,7 +1387,14 @@
         plan.min1,
         state.user,
         deadline()
-      ], { value: nativeValue });
+      ];
+      // The manager only wraps the BNB it uses. refundETH sends the rest back to the caller.
+      const tx = nativeValue > 0n
+        ? await npm.multicall([
+            npm.interface.encodeFunctionData("mint", [mintArgs]),
+            npm.interface.encodeFunctionData("refundETH", [])
+          ], { value: nativeValue })
+        : await npm.mint(mintArgs);
       setStatus("mintStatus", "Mint submitted.", tx.hash);
       await tx.wait();
       setStatus("mintStatus", "Position minted.", tx.hash);
@@ -1523,6 +1551,11 @@
       + '<div class="v3-subform" data-form="add">'
       + '<label>Amount ' + esc(position.meta0.symbol) + '</label><input data-field="add0" inputmode="decimal" autocomplete="off" placeholder="0">'
       + '<label>Amount ' + esc(position.meta1.symbol) + '</label><input data-field="add1" inputmode="decimal" autocomplete="off" placeholder="0">'
+      + (isWethAddress(position.meta0.address) || isWethAddress(position.meta1.address)
+        ? '<label class="v3-note"><input type="checkbox" data-field="useBnb" checked> Pay '
+          + esc(isWethAddress(position.meta0.address) ? position.meta0.symbol : position.meta1.symbol)
+          + ' as BNB. Unused BNB is refunded.</label>'
+        : '')
       + '<button type="button" class="btn-primary-pro" data-act="confirm-add">Add</button>'
       + "</div>"
       + '<div class="v3-subform" data-form="remove">'
@@ -1583,19 +1616,31 @@
     const bps = readSlippageBps();
     const min0 = applySlippage(before0, bps);
     const min1 = applySlippage(before1, bps);
-    const ok0 = await ensureAllowance(position.meta0, amount0, V3_CONFIG.NonfungiblePositionManager, "positionStatus");
-    if (!ok0) throw new Error("Approval cancelled.");
-    const ok1 = await ensureAllowance(position.meta1, amount1, V3_CONFIG.NonfungiblePositionManager, "positionStatus");
-    if (!ok1) throw new Error("Approval cancelled.");
+    const useBnb = !!(card.querySelector("[data-field=useBnb]") && card.querySelector("[data-field=useBnb]").checked);
+    const nativeValue = useBnb
+      ? (isWethAddress(position.meta0.address) ? amount0 : 0n) + (isWethAddress(position.meta1.address) ? amount1 : 0n)
+      : 0n;
+    if (!(useBnb && isWethAddress(position.meta0.address))) {
+      const ok0 = await ensureAllowance(position.meta0, amount0, V3_CONFIG.NonfungiblePositionManager, "positionStatus");
+      if (!ok0) throw new Error("Approval cancelled.");
+    }
+    if (!(useBnb && isWethAddress(position.meta1.address))) {
+      const ok1 = await ensureAllowance(position.meta1, amount1, V3_CONFIG.NonfungiblePositionManager, "positionStatus");
+      if (!ok1) throw new Error("Approval cancelled.");
+    }
     const sqrtNow = await freshSqrtPrice(position);
     const liquidityNow = liquidityForAmounts(sqrtNow, sqrtA, sqrtB, amount0, amount1);
     if (liquidityNow === 0n) throw new Error("Those amounts do not add liquidity at the current price.");
     const [used0, used1] = amountsForLiquidity(sqrtNow, sqrtA, sqrtB, liquidityNow);
     if (used0 < min0 || used1 < min1) throw new Error("The price moved. Review the amounts, then submit again.");
     const npm = new ethers.Contract(V3_CONFIG.NonfungiblePositionManager, NPM_ABI, state.signer);
-    const tx = await npm.increaseLiquidity([
-      position.tokenId, amount0, amount1, min0, min1, deadline()
-    ]);
+    const increaseArgs = [position.tokenId, amount0, amount1, min0, min1, deadline()];
+    const tx = nativeValue > 0n
+      ? await npm.multicall([
+          npm.interface.encodeFunctionData("increaseLiquidity", [increaseArgs]),
+          npm.interface.encodeFunctionData("refundETH", [])
+        ], { value: nativeValue })
+      : await npm.increaseLiquidity(increaseArgs);
     setStatus("positionStatus", "Add submitted.", tx.hash);
     await tx.wait();
     setStatus("positionStatus", "Liquidity added.", tx.hash);
@@ -1635,10 +1680,24 @@
       throw new Error("There are no fees to collect.");
     }
     const npm = new ethers.Contract(V3_CONFIG.NonfungiblePositionManager, NPM_ABI, state.signer);
-    const tx = await npm.collect([position.tokenId, state.user, MAX_UINT128, MAX_UINT128]);
+    const weth0 = isWethAddress(position.meta0.address);
+    const weth1 = isWethAddress(position.meta1.address);
+    let tx;
+    if (weth0 || weth1) {
+      const wethMin = position.fees ? (weth0 ? position.fees[0] : position.fees[1]) : 0n;
+      const other = weth0 ? position.meta1.address : position.meta0.address;
+      // address(0) tells the manager to keep the tokens, so unwrap and sweep can pay the user.
+      tx = await npm.multicall([
+        npm.interface.encodeFunctionData("collect", [[position.tokenId, ethers.ZeroAddress, MAX_UINT128, MAX_UINT128]]),
+        npm.interface.encodeFunctionData("unwrapWETH9", [wethMin, state.user]),
+        npm.interface.encodeFunctionData("sweepToken", [other, 0, state.user])
+      ]);
+    } else {
+      tx = await npm.collect([position.tokenId, state.user, MAX_UINT128, MAX_UINT128]);
+    }
     setStatus("positionStatus", "Collect submitted.", tx.hash);
     await tx.wait();
-    setStatus("positionStatus", "Fees collected.", tx.hash);
+    setStatus("positionStatus", (weth0 || weth1) ? "Fees collected. WBNB was paid out as BNB." : "Fees collected.", tx.hash);
     await refreshBalances();
   }
 
