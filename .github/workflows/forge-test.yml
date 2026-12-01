@@ -27,6 +27,9 @@ jobs:
       - name: Build Uniswap V3
         run: forge build --profile v3
 
+      - name: Check Remix bytecode matches the multi-file build
+        run: python3 scripts/v3/check-remix-bytecode.py
+
       - name: Test
         env:
           BSC_RPC_URL: ${{ secrets.BSC_RPC_URL }}

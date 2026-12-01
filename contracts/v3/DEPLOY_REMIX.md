@@ -37,33 +37,26 @@ Estos runs son los de `hardhat.config.ts` de cada repo, incluidos los overrides 
 
 ## Archivos para Remix
 
-Un archivo por contrato, generados por `scripts/v3/flatten.sh`. No son el fuente upstream; el fuente que hay que auditar está en `contracts/v3/core/contracts` y `contracts/v3/periphery/contracts`.
+Los genera `scripts/v3/flatten.sh`. No son el fuente upstream. El fuente que hay que auditar está en `contracts/v3/core/contracts` y `contracts/v3/periphery/contracts`.
 
-| Contrato | Archivo |
-| --- | --- |
-| `UniswapV3Factory` | `contracts/v3/flattened/UniswapV3Factory.sol` |
-| `SwapRouter` | `contracts/v3/flattened/SwapRouter.sol` |
-| `NonfungiblePositionManager` | `contracts/v3/flattened/NonfungiblePositionManager.sol` |
-| `QuoterV2` | `contracts/v3/flattened/QuoterV2.sol` |
+Abre en Remix el archivo de la columna «Archivo a compilar». El workspace tiene que incluir la carpeta del bundle, porque los `import` son relativos. Antes de compilar, carga el JSON de esa fila como `compiler_config.json`.
 
-`UniswapV3Factory.sol` aplanado, compilado con 800 runs y `bytecodeHash: none`, produce el mismo bytecode que la compilación multi-archivo. El init code hash del pool sale de ese bytecode.
+| Contrato | JSON | Archivo a compilar |
+| --- | --- | --- |
+| `UniswapV3Factory` | `contracts/v3/remix/core-optimizer-800.json` | `contracts/v3/flattened/UniswapV3Factory.sol` |
+| `SwapRouter` | `contracts/v3/remix/periphery-optimizer-1000000.json` | `contracts/v3/flattened/SwapRouter/periphery/SwapRouter.sol` |
+| `QuoterV2` | `contracts/v3/remix/periphery-optimizer-1000000.json` | `contracts/v3/flattened/QuoterV2/periphery/lens/QuoterV2.sol` |
+| `NonfungiblePositionManager` | `contracts/v3/remix/periphery-optimizer-2000.json` | `contracts/v3/flattened/NonfungiblePositionManager/periphery/NonfungiblePositionManager.sol` |
+| `NFTDescriptor` | `contracts/v3/remix/periphery-optimizer-1000.json` | `contracts/v3/flattened/descriptor/periphery/libraries/NFTDescriptor.sol` |
+| `NonfungibleTokenPositionDescriptor` | `contracts/v3/remix/periphery-optimizer-1000.json` | `contracts/v3/flattened/descriptor/periphery/NonfungibleTokenPositionDescriptor.sol` |
 
-`SwapRouter`, `NonfungiblePositionManager` y `QuoterV2` aplanados compilan con los mismos ajustes, pero solc 0.7.6 no emite el mismo bytecode cuando todo el fuente está en un solo archivo. La lógica es la del fuente upstream. Siguen por debajo de 24 KB con los runs de la tabla. El hash del pool no depende de esos bytecodes: está escrito en `PoolAddress.sol` y el pool lo crea la factory.
+`UniswapV3Factory.sol` es un solo archivo. Esa concatenación, con 800 runs y `bytecodeHash: none`, produce el mismo bytecode de creación y el mismo runtime que la compilación multi-archivo. Dentro de ese archivo está `UniswapV3Pool`. Su bytecode de creación hashea al `POOL_INIT_CODE_HASH` de arriba.
 
-### Descriptor: no uses un solo archivo
-
-solc 0.7.6 aborta al concatenar `NFTDescriptor` en un solo archivo (`Compiler error: Stack too deep`). No es un warning. El archivo no compila con ningún número de runs.
-
-El bundle `contracts/v3/flattened/descriptor/` es el mismo fuente con los imports de npm reescritos a rutas relativas, para que Remix los resuelva sin remappings. El bytecode de la librería y del descriptor, con 1 000 runs y `bytecodeHash: none`, coincide con la compilación multi-archivo.
-
-Abre la carpeta en Remix y compila, con `periphery-optimizer-1000.json`:
-
-1. `contracts/v3/flattened/descriptor/periphery/libraries/NFTDescriptor.sol`
-2. `contracts/v3/flattened/descriptor/periphery/NonfungibleTokenPositionDescriptor.sol`
+Los otros cuatro son carpetas. El script copia el fuente y reescribe solo los imports de npm (`@uniswap/...`, `@openzeppelin/...`, `base64-sol/...`) a rutas relativas. No cambia la lógica. solc 0.7.6 no da el mismo bytecode si se concatena todo en un archivo, y en `NFTDescriptor` esa concatenación ni siquiera compila (`Stack too deep`). Con el JSON de la tabla, el bytecode de creación y el runtime de cada contrato coinciden con la compilación multi-archivo. `scripts/v3/check-remix-bytecode.py` lo comprueba.
 
 La única librería que hay que enlazar es `NFTDescriptor`. `Base64` y `SafeERC20Namer` son `internal` y el compilador las mete dentro del bytecode. No se despliegan aparte.
 
-En Remix, al desplegar el descriptor aparece un campo para la dirección de `NFTDescriptor`. Pega la dirección del paso anterior.
+En Remix, al desplegar el descriptor aparece un campo para la dirección de `NFTDescriptor`. Pega la dirección del despliegue de la librería.
 
 ## Tamaño y el límite de 24 KB
 
@@ -95,9 +88,9 @@ La factory incluye el bytecode de creación del pool. Por eso roza el límite. C
 
 Compila cada contrato con su JSON antes de desplegarlo. Red: BNB Chain, chainId 56. La cuenta que envía la factory queda como `owner`.
 
-1. **`UniswapV3Factory`**. Sin argumentos. JSON: `core-optimizer-800.json`. Archivo: `contracts/v3/flattened/UniswapV3Factory.sol`.
-2. **`SwapRouter`**. Argumentos: `(factory, WBNB)`. WBNB = `0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c`. JSON: `periphery-optimizer-1000000.json`. Archivo: `contracts/v3/flattened/SwapRouter.sol`.
-3. **`NFTDescriptor`** (librería, sin argumentos) y después **`NonfungibleTokenPositionDescriptor`**, enlazando la librería. Argumentos del descriptor: `(WBNB, nativeCurrencyLabelBytes)`. JSON de los dos: `periphery-optimizer-1000.json`. Archivos del bundle de arriba.
+1. **`UniswapV3Factory`**. Sin argumentos. JSON: `core-optimizer-800.json`. Abre `contracts/v3/flattened/UniswapV3Factory.sol`.
+2. **`SwapRouter`**. Argumentos: `(factory, WBNB)`. WBNB = `0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c`. JSON: `periphery-optimizer-1000000.json`. Abre `contracts/v3/flattened/SwapRouter/periphery/SwapRouter.sol`.
+3. **`NFTDescriptor`** (librería, sin argumentos) y después **`NonfungibleTokenPositionDescriptor`**, enlazando la librería. Argumentos del descriptor: `(WBNB, nativeCurrencyLabelBytes)`. JSON de los dos: `periphery-optimizer-1000.json`. Abre primero `contracts/v3/flattened/descriptor/periphery/libraries/NFTDescriptor.sol` y después `contracts/v3/flattened/descriptor/periphery/NonfungibleTokenPositionDescriptor.sol`.
 
    `nativeCurrencyLabelBytes` para `'BNB'` es el ASCII rellenado a la derecha con ceros:
 
@@ -105,8 +98,8 @@ Compila cada contrato con su JSON antes de desplegarlo. Red: BNB Chain, chainId 
 
    El constructor de v1.3.0 es `(address _WETH9, bytes32 _nativeCurrencyLabelBytes)`. `nativeCurrencyLabel()` devuelve `BNB`.
 
-4. **`NonfungiblePositionManager`**. Argumentos: `(factory, WBNB, descriptor)`. JSON: `periphery-optimizer-2000.json`. Archivo: `contracts/v3/flattened/NonfungiblePositionManager.sol`.
-5. **`QuoterV2`**. Argumentos: `(factory, WBNB)`. JSON: `periphery-optimizer-1000000.json`. Archivo: `contracts/v3/flattened/QuoterV2.sol`.
+4. **`NonfungiblePositionManager`**. Argumentos: `(factory, WBNB, descriptor)`. JSON: `periphery-optimizer-2000.json`. Abre `contracts/v3/flattened/NonfungiblePositionManager/periphery/NonfungiblePositionManager.sol`.
+5. **`QuoterV2`**. Argumentos: `(factory, WBNB)`. JSON: `periphery-optimizer-1000000.json`. Abre `contracts/v3/flattened/QuoterV2/periphery/lens/QuoterV2.sol`.
 
 `QuoterV2` no está en periphery v1.0.0. Está en v1.3.0, que es el fuente de este árbol. El constructor es el mismo `(factory, WETH9)`.
 
