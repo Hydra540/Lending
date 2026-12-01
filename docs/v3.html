@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Uniswap V3 | SoneVibe</title>
+  <meta name="robots" content="noindex">
+  <meta name="description" content="Swap tokens and manage Uniswap V3 liquidity on BNB Chain. Prices and amounts come from the chain. Nothing on this page is a guaranteed return.">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="icon" type="image/svg+xml" href="icons/vibe.svg">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+  <meta name="theme-color" content="#07080f">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/swap-responsive.css">
+  <link rel="stylesheet" href="css/swap-pro.css">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&amp;display=swap" rel="stylesheet">
+  <style>
+    .v3-banner {
+      border: 1px solid rgba(255, 85, 85, .45);
+      background: rgba(255, 85, 85, .12);
+      color: #fff;
+      border-radius: 16px;
+      padding: 14px 16px;
+      line-height: 1.45;
+    }
+    .v3-banner strong { font-weight: 700; }
+    .v3-note { color: var(--text-muted); font-size: .85rem; line-height: 1.5; margin: 8px 0 0; }
+    .v3-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+    .v3-tabs .btn-ghost[aria-selected="true"] { border-color: var(--success); color: #fff; }
+    .v3-panel { max-width: 520px; }
+    .v3-panel.wide { max-width: 880px; }
+    .v3-fees, .v3-slip-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .v3-fees .btn-ghost[aria-pressed="true"] { border-color: var(--success); }
+    .v3-slip-row .slip-custom { max-width: 120px; }
+    .v3-pos { display: flex; flex-direction: column; gap: 14px; }
+    .v3-pos-head, .v3-split { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; }
+    .v3-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+    .v3-actions .btn-ghost, .v3-actions .btn-primary { min-height: 44px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; }
+    .tag-ok { color: var(--success); font-weight: 700; }
+    .tag-bad { color: var(--danger); font-weight: 700; }
+    .v3-subform { margin-top: 12px; display: none; }
+    .v3-subform.open { display: block; }
+    button.btn-primary-pro {
+      width: 100%;
+      margin-top: 12px;
+      padding: 16px;
+      font-size: 1.05rem;
+      border-radius: 16px;
+      color: #fff;
+      background: linear-gradient(135deg, #7c3aed 0%, #2d6cdf 100%);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-container">
+    <nav class="sidebar glass-panel">
+      <div class="logo-area">
+        <a class="brand-mark" href="index.html" aria-label="SoneVibe home"><img src="icons/vibe.svg" alt="" width="32" height="32"><span>SoneVibe</span></a>
+      </div>
+      <div class="nav-section-label">App</div>
+      <a href="index.html" class="nav-link">Home</a>
+      <a href="swap.html" class="nav-link">Swap</a>
+      <a href="pools.html" class="nav-link">Liquidity Pools</a>
+      <a href="analytics.html" class="nav-link">Analytics</a>
+      <a href="docs.html" class="nav-link">Docs</a>
+      <details class="nav-more">
+        <summary>More</summary>
+        <a href="https://sonevibe-ai.onrender.com/" class="nav-link" target="_blank" rel="noopener noreferrer">AI Control Center<span class="nav-ext" aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>
+      </details>
+      <div style="flex-grow:1"></div>
+      <div style="padding: 10px; font-size: 0.8rem; color: var(--text-muted);">
+        Network Status:<br>
+        <span id="statusDot" style="color: var(--warning)">●</span> <span id="connStatus">Syncing...</span>
+      </div>
+    </nav>
+
+    <div class="main-content">
+      <header>
+        <div>
+          <h1 style="margin:0; font-size:1.8rem; background: linear-gradient(90deg, #fff, #a5b4fc); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">Uniswap V3</h1>
+          <p style="margin:4px 0 0 0; color:var(--text-muted);">Swap and concentrated liquidity on BNB Chain</p>
+        </div>
+        <div class="nav-group">
+          <select id="networkSelect" class="network-select" aria-label="Network">
+            <option value="56">BNB Chain</option>
+          </select>
+          <div class="btn-account-wrapper">
+            <button type="button" id="btnConnect" class="btn-primary">Connect Wallet</button>
+            <div id="accountDropdown" class="account-dropdown">
+              <div style="padding:12px 12px 6px 12px; font-size:0.8rem; color:var(--text-muted); text-transform:uppercase;">Connected Wallet</div>
+              <div style="padding:0 12px 12px 12px; font-size:1.1rem; font-weight:600; color:#fff;" id="dropdownAddress">0x00...000</div>
+              <div class="menu-divider"></div>
+              <div class="menu-item" id="btnCopyAddress"><span>📋</span> Copy Address</div>
+              <div class="menu-item" id="btnViewExplorer"><span>🔍</span> View on Explorer</div>
+              <div class="menu-divider"></div>
+              <div class="menu-item" id="btnDisconnect" style="color:var(--danger);"><span>🚪</span> Disconnect</div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div class="overview-grid">
+        <div class="glass-panel stat-card">
+          <h3>TVL</h3>
+          <div class="stat-value" id="statTvl">—</div>
+        </div>
+        <div class="glass-panel stat-card">
+          <h3>Volume</h3>
+          <div class="stat-value" id="statVol">—</div>
+        </div>
+        <div class="glass-panel stat-card">
+          <h3>APR (variable, not guaranteed)</h3>
+          <div class="stat-value" id="statApr">—</div>
+        </div>
+      </div>
+
+      <div id="deployBanner" class="v3-banner" role="status">
+        <strong>Contracts not deployed yet.</strong>
+        <span> Swap, mint, and position actions stay off until the factory, position manager, router, quoter, and WBNB addresses are set.</span>
+      </div>
+      <div id="chainBanner" class="v3-banner" role="status" hidden>
+        <strong>Wrong network.</strong>
+        <span> This page uses BNB Chain (chain id 56).</span>
+        <button type="button" id="btnSwitchChain" class="btn-primary" style="margin-left:12px;">Switch to BNB Chain</button>
+      </div>
+
+      <div class="v3-tabs" role="tablist">
+        <button type="button" class="btn-ghost" id="tabSwap" role="tab" aria-selected="true" aria-controls="panelSwap">Swap</button>
+        <button type="button" class="btn-ghost" id="tabPositions" role="tab" aria-selected="false" aria-controls="panelPositions">Positions</button>
+        <button type="button" class="btn-ghost" id="tabNew" role="tab" aria-selected="false" aria-controls="panelNew">New position</button>
+      </div>
+
+      <section id="panelSwap" class="v3-panel" role="tabpanel">
+        <div class="swap-card-pro">
+          <div class="swap-header-pro">
+            <h3>Swap</h3>
+            <span id="slippageSmall" class="sp-slip-pill">0.5% slippage</span>
+          </div>
+
+          <div class="sp-settings" id="slipBox">
+            <div class="sp-settings-row">
+              <label for="slippageInput">Max slippage</label>
+              <span id="slippageDisplay" class="sp-slip-val">0.5%</span>
+            </div>
+            <div class="v3-slip-row">
+              <button type="button" class="btn-ghost" data-slip="0.1">0.1%</button>
+              <button type="button" class="btn-ghost" data-slip="0.5">0.5%</button>
+              <button type="button" class="btn-ghost" data-slip="1">1%</button>
+              <input id="slippageInput" class="slip-custom" inputmode="decimal" autocomplete="off" value="0.5" aria-label="Custom slippage percent">
+            </div>
+            <p class="sp-settings-note">The transaction reverts if the price moves against you by more than this. The deadline is 20 minutes. APR is variable, not guaranteed.</p>
+          </div>
+
+          <div class="token-input-box-pro">
+            <div class="token-flex"><label for="amountIn">You pay</label></div>
+            <div class="token-flex-main">
+              <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="amountIn" class="swap-input-pro" placeholder="0">
+              <button type="button" class="token-badge-pro" id="tokenInBtn" aria-label="Select token to pay">
+                <img alt="" id="imgIn" src="icons/bnb.png" width="24" height="24"> <span id="symIn">BNB</span>
+              </button>
+            </div>
+            <div class="sp-sub">
+              <span class="balance-label">Balance: <span id="balIn">—</span></span>
+              <span class="sp-chips">
+                <button type="button" class="sp-chip" id="btnHalf">50%</button>
+                <button type="button" class="sp-chip" id="btnMax">MAX</button>
+              </span>
+            </div>
+          </div>
+
+          <div class="swap-arrow-pro">
+            <button type="button" class="btn-arrow-pro" id="btnSwitchTokens" aria-label="Switch tokens">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
+            </button>
+          </div>
+
+          <div class="token-input-box-pro">
+            <div class="token-flex"><label for="amountOut">You receive</label></div>
+            <div class="token-flex-main">
+              <input type="text" id="amountOut" class="swap-input-pro" placeholder="—" readonly>
+              <button type="button" class="token-badge-pro" id="tokenOutBtn" aria-label="Select token to receive">
+                <img alt="" id="imgOut" src="icons/token.svg" width="24" height="24"> <span id="symOut">Select</span>
+              </button>
+            </div>
+            <div class="sp-sub">
+              <span class="balance-label">Balance: <span id="balOut">—</span></span>
+            </div>
+          </div>
+
+          <div class="v3-note" id="feeLabel">Fee tier</div>
+          <div class="v3-fees" id="feeRow" role="group" aria-label="Fee tier"></div>
+          <p class="v3-note" id="feeHint">Fee tiers load from the factory. The 0.25% tier is shown only when that factory enables it.</p>
+
+          <div class="swap-details" id="swapDetails">
+            <div class="detail-row"><span>Rate</span><span id="rateDisplay">—</span></div>
+            <div class="detail-row"><span>Minimum received</span><span id="minReceivedDisplay">—</span></div>
+            <div class="detail-row"><span>Max slippage</span><span id="slipDetail">0.5%</span></div>
+            <div class="detail-row"><span>Deadline</span><span>20 minutes</span></div>
+            <div class="detail-row"><span>Spender</span><span id="spenderDisplay" class="mono">—</span></div>
+          </div>
+
+          <button type="button" id="btnSwapAction" class="btn-primary-pro" disabled>Contracts not deployed yet</button>
+          <div id="swapStatus" class="action-status" role="status" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <section id="panelPositions" class="v3-panel wide" role="tabpanel" hidden>
+        <div class="glass-panel">
+          <div class="v3-split">
+            <h3 style="margin:0;">Your positions</h3>
+            <button type="button" class="btn-ghost" id="btnRefreshPositions">Refresh</button>
+          </div>
+          <p class="v3-note">Uncollected fees are read with a static call to collect. They are not a quoted APR. APR is variable, not guaranteed.</p>
+          <div id="positionList" class="v3-pos" style="margin-top:14px;"></div>
+          <div id="positionStatus" class="action-status" role="status" aria-live="polite"></div>
+        </div>
+      </section>
+
+      <section id="panelNew" class="v3-panel" role="tabpanel" hidden>
+        <div class="swap-card-pro">
+          <div class="swap-header-pro"><h3>New position</h3></div>
+          <div class="token-input-box-pro">
+            <div class="token-flex"><label for="mintAmountA">Token A amount</label></div>
+            <div class="token-flex-main">
+              <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="mintAmountA" class="swap-input-pro" placeholder="0">
+              <button type="button" class="token-badge-pro" id="mintTokenABtn" aria-label="Select token A">
+                <img alt="" id="imgMintA" src="icons/bnb.png" width="24" height="24"> <span id="symMintA">BNB</span>
+              </button>
+            </div>
+            <div class="sp-sub"><span class="balance-label">Balance: <span id="balMintA">—</span></span></div>
+          </div>
+          <div class="token-input-box-pro" style="margin-top:10px;">
+            <div class="token-flex"><label for="mintAmountB">Token B amount</label></div>
+            <div class="token-flex-main">
+              <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="mintAmountB" class="swap-input-pro" placeholder="0">
+              <button type="button" class="token-badge-pro" id="mintTokenBBtn" aria-label="Select token B">
+                <img alt="" id="imgMintB" src="icons/token.svg" width="24" height="24"> <span id="symMintB">Select</span>
+              </button>
+            </div>
+            <div class="sp-sub"><span class="balance-label">Balance: <span id="balMintB">—</span></span></div>
+          </div>
+
+          <div class="v3-note">Fee tier</div>
+          <div class="v3-fees" id="mintFeeRow" role="group" aria-label="New position fee tier"></div>
+
+          <div class="token-input-box-pro" style="margin-top:12px;">
+            <label for="priceMin" id="priceMinLabel">Min price</label>
+            <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="priceMin" placeholder="0.0">
+            <label for="priceMax" id="priceMaxLabel" style="display:block; margin-top:10px;">Max price</label>
+            <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="priceMax" placeholder="0.0">
+            <p class="v3-note" id="priceHelp">Prices are token1 per 1 token0, after the pair is sorted by address. The lower price rounds down to the tick spacing. The upper price rounds up.</p>
+          </div>
+
+          <div class="swap-details" id="mintDetails">
+            <div class="detail-row"><span>Ticks</span><span id="tickPreview">—</span></div>
+            <div class="detail-row"><span>Minimum amounts</span><span id="mintMinPreview">—</span></div>
+            <div class="detail-row"><span>Spender</span><span id="mintSpender" class="mono">—</span></div>
+            <div class="detail-row"><span>Deadline</span><span>20 minutes</span></div>
+          </div>
+
+          <button type="button" id="btnMint" class="btn-primary-pro" disabled>Contracts not deployed yet</button>
+          <div id="mintStatus" class="action-status" role="status" aria-live="polite"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div id="walletModal" class="modal-overlay">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 class="modal-title">Connect Wallet</h2>
+        <button type="button" class="btn-close" id="closeWallet" aria-label="Close">×</button>
+      </div>
+      <div id="walletList" class="wallet-grid"></div>
+      <p class="v3-note">MetaMask and WalletConnect use the injected wallet in this browser. Startale opens the Startale App. This page never asks for a private key or a seed phrase.</p>
+    </div>
+  </div>
+
+  <div id="tokenModal" class="modal-overlay">
+    <div class="modal-card" style="max-height: 80vh; display: flex; flex-direction: column;">
+      <div class="modal-header">
+        <h2 class="modal-title">Select Token</h2>
+        <button type="button" class="btn-close" id="closeToken" aria-label="Close">×</button>
+      </div>
+      <div style="padding: 0 20px 10px 20px;">
+        <input type="text" id="tokenSearch" placeholder="Search name or paste address" autocomplete="off" spellcheck="false">
+      </div>
+      <div id="tokenList" class="wallet-grid" style="overflow-y: auto; padding: 0 10px 10px;"></div>
+    </div>
+  </div>
+
+  <div id="approveModal" class="modal-overlay">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 class="modal-title">Approve exact amount</h2>
+        <button type="button" class="btn-close" id="closeApprove" aria-label="Close">×</button>
+      </div>
+      <p class="v3-note">Only the amount below will be approved. This page does not approve unlimited spending.</p>
+      <div class="swap-details">
+        <div class="detail-row"><span>Token</span><span id="approveToken">—</span></div>
+        <div class="detail-row"><span>Amount</span><span id="approveAmount">—</span></div>
+        <div class="detail-row"><span>Spender</span><span id="approveSpender" class="mono">—</span></div>
+      </div>
+      <p class="v3-note" id="approveExtra"></p>
+      <button type="button" id="approveConfirm" class="btn-primary-pro">Approve</button>
+      <button type="button" id="approveCancel" class="btn-ghost" style="width:100%; margin-top:8px;">Cancel</button>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6.10.0/dist/ethers.umd.min.js"></script>
+  <script src="config.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@startale/app-sdk@1.5.0/dist/app-sdk.min.js"></script>
+  <script src="js/v3.js"></script>
+
+  <footer class="site-footer">
+    <span class="sf-fine">© 2026 SoneVibe · DeFi carries risk. Nothing on this site is financial advice.</span>
+    <div class="sf-links">
+      <a href="docs.html">Docs</a>
+      <a href="https://x.com/Sonevibe" target="_blank" rel="noopener">X · @Sonevibe</a>
+      <a href="https://x.com/Real_Dennis_S_F" target="_blank" rel="noopener">X · @Real_Dennis_S_F</a>
+      <a href="https://t.me/SoneVibe" target="_blank" rel="noopener">Telegram</a>
+      <a href="https://github.com/SoneVibe/Lending" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </footer>
+  <script src="nav.js"></script>
+</body>
+</html>
