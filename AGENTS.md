@@ -13,8 +13,8 @@ SoneVibe, a DEX on BNB Chain (chainId 56). The site in `docs/` is served by GitH
 | `docs/` | Static site, no build step. Shared: `css/style.css`, `css/swap-*.css`, `nav.js`, `config.js` |
 | `docs/v3.html`, `docs/js/v3.js`, `docs/css/v3.css` | SoneVibe V3 app (swap, positions, new position, pools) |
 | `docs/data/v3-stats.json` | Stats written by `scripts/v3-stats` (do not edit by hand) |
-| `docs/llms.txt`, `docs/agents.json`, `docs/pools.json`, `docs/abi/` | Machine-readable data for integrators |
-| `scripts/v3-stats/` | Node 20 indexer (ethers pinned in `package-lock.json`) |
+| `docs/llms.txt`, `docs/agents.json`, `docs/pools.json`, `docs/abi/`, `docs/deployments/` | Machine-readable data for integrators (`deployments/bsc.json` and `abi/v3/` for V3) |
+| `scripts/v3-stats/` | Node 20 indexer and `verify-deployment.mjs` (ethers pinned in `package-lock.json`) |
 | `scripts/v3/` | V3 build and bytecode checks used by CI |
 | `contracts/`, `test/`, `foundry.toml` | Solidity sources and Foundry tests |
 | `archive/` | Historical files, not used by the site |
@@ -24,6 +24,7 @@ SoneVibe, a DEX on BNB Chain (chainId 56). The site in `docs/` is served by GitH
 ```bash
 cd docs && python3 -m http.server 8765     # then open http://127.0.0.1:8765/v3.html
 cd scripts/v3-stats && npm ci && npm run build   # rebuild docs/data/v3-stats.json
+npm run verify-deployment                        # deployed V3 bytecode == contracts/v3 build
 forge build && forge test                  # contracts
 ```
 
@@ -57,6 +58,7 @@ V3:
 - NonfungiblePositionManager `0x15E861a0b6f6AD1646a3002cfA924D59b114663C`
 - SwapRouter `0xfb1c199B8C6F906F86961E9b6943edE918Bf454c`
 - QuoterV2 `0x923dc2618Ba7ADe88f9e8CF41b9dF8ea581b3F94`
+- NonfungibleTokenPositionDescriptor `0xBC18B814b5230a2F25f4D4118E21F343510c83D3` (NFTDescriptor library `0xFA86B4BFc333eB7aCCa21E1099f72628076756C3`)
 - WBNB `0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c`
 - Enabled fee tiers: 500, 3000 and 10000.
 
@@ -65,7 +67,11 @@ V2:
 - Factory `0x26b13e7e923e964b0514B3167A90901B49DAe205`
 - Router `0xa393E76bE079cF1ccf684D0f815795Dde248f157`
 
-Full list: [contracts/README.md](contracts/README.md).
+Full list: [contracts/README.md](contracts/README.md). V3 details and the machine-readable file: [contracts/v3/DEPLOYMENTS.md](contracts/v3/DEPLOYMENTS.md), `docs/deployments/bsc.json`. Keep both in sync with `V3_CONFIG` in `docs/js/v3.js`.
+
+## Licensing
+
+The repo is GPL-3.0-or-later ([LICENSE](LICENSE)) for files without a header. Never change or remove an existing `SPDX-License-Identifier` or upstream license file. Credit new third-party code in [NOTICE.md](NOTICE.md).
 
 ## Pull request workflow
 

@@ -35,6 +35,14 @@ Enabled fee tiers: 500 (0.05%), 3000 (0.3%), 10000 (1%).
 Pool stats (TVL, 24h volume, fees, fee APR) built from on-chain events, refreshed by GitHub Actions:
 https://sonevibe.github.io/Lending/data/v3-stats.json
 Fee APR is variable, not guaranteed.
+All V3 addresses, fee tiers and pools as JSON (deployed bytecode matches unmodified Uniswap v3-core v1.0.0 / v3-periphery v1.3.0):
+https://sonevibe.github.io/Lending/deployments/bsc.json
+V3 ABIs used by the app:
+https://sonevibe.github.io/Lending/abi/v3/factory.json
+https://sonevibe.github.io/Lending/abi/v3/pool.json
+https://sonevibe.github.io/Lending/abi/v3/swapRouter.json
+https://sonevibe.github.io/Lending/abi/v3/quoterV2.json
+https://sonevibe.github.io/Lending/abi/v3/nonfungiblePositionManager.json
 
 Farm pools, LP tokens, and token addresses are in the machine-readable index:
 https://sonevibe.github.io/Lending/agents.json

@@ -1,0 +1,29 @@
+# Notice and third-party code
+
+Files without their own license header are licensed under the GNU General Public License v3.0 or later. See [LICENSE](LICENSE).
+
+Files that carry an `SPDX-License-Identifier` header keep that license. Third-party files keep their upstream headers and license files, and nothing here relicenses them.
+
+## Third-party code in this repository
+
+| Path | Upstream | License |
+| --- | --- | --- |
+| `contracts/v3/core` | [Uniswap/v3-core](https://github.com/Uniswap/v3-core) tag `v1.0.0`, unmodified | BUSL-1.1 with Change License GPL-2.0-or-later after the 2023-04-01 change date (see `contracts/v3/core/LICENSE`); some files GPL-2.0-or-later or MIT |
+| `contracts/v3/periphery` | [Uniswap/v3-periphery](https://github.com/Uniswap/v3-periphery) tag `v1.3.0`, unmodified | GPL-2.0-or-later, some files MIT (see `contracts/v3/periphery/LICENSE`) |
+| `contracts/v3/dependencies/@uniswap/v2-core`, `@uniswap/lib` | Uniswap | See the `LICENSE` file in each directory |
+| `contracts/v3/dependencies/@openzeppelin` | [OpenZeppelin Contracts](https://github.com/OpenZeppelin/openzeppelin-contracts) | MIT |
+| `contracts/v3/dependencies/base64-sol` | [Brecht Devos, base64](https://github.com/Brechtpd/base64) | MIT |
+| `contracts/v3/flattened`, `contracts/v3/remix` | Flattened copies of the Uniswap V3 sources above | Headers of the original files |
+| `contracts/DrainFree_VibeSwapCore.sol`, `contracts/VibeSwapRouter.sol`, `contracts/VibeSwapCore.sol` | Derived from [Uniswap V2](https://github.com/Uniswap/v2-core); differences in `contracts/UNISWAP_V2_DIFF.md` | Header in each file |
+| `contracts/V_*.sol` | Lending contracts modelled on the Compound cToken / Comptroller (Unitroller) design | MIT (header in each file) |
+| `lib/forge-std` | [foundry-rs/forge-std](https://github.com/foundry-rs/forge-std) (git submodule) | MIT or Apache-2.0 |
+| `tools/v3-deployer/ethers-6.17.0.umd.min.js` | [ethers.js](https://github.com/ethers-io/ethers.js) | MIT |
+
+## Loaded at runtime, not stored in this repository
+
+The site loads these scripts from a CDN with Subresource Integrity:
+
+- [ethers.js](https://github.com/ethers-io/ethers.js) (MIT)
+- [Lightweight Charts](https://github.com/tradingview/lightweight-charts) by TradingView (Apache-2.0)
+
+Uniswap is a trademark of Uniswap Labs. SoneVibe is not affiliated with Uniswap Labs.
