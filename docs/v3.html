@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <title>Uniswap V3 | SoneVibe</title>
-  <meta name="robots" content="noindex">
+  <link rel="canonical" href="https://sonevibe.github.io/Lending/v3.html">
   <meta name="description" content="Swap tokens and manage Uniswap V3 liquidity on BNB Chain. Prices and amounts come from the chain. Nothing on this page is a guaranteed return.">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
@@ -41,6 +41,31 @@
     .tag-bad { color: var(--danger); font-weight: 700; }
     .v3-subform { margin-top: 12px; display: none; }
     .v3-subform.open { display: block; }
+    .v3-page-title {
+      margin: 0;
+      font-size: 1.8rem;
+      background: linear-gradient(90deg, #fff, #a5b4fc);
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .v3-page-sub { margin: 4px 0 0; color: var(--text-muted); }
+    .v3-spacer { flex-grow: 1; }
+    .v3-net-status { padding: 10px; font-size: 0.8rem; color: var(--text-muted); }
+    .v3-status-dot { color: var(--warning); }
+    .v3-dd-label { padding: 12px 12px 6px; font-size: 0.8rem; color: var(--text-muted); text-transform: uppercase; }
+    .v3-dd-addr { padding: 0 12px 12px; font-size: 1.1rem; font-weight: 600; color: #fff; }
+    .v3-dd-danger { color: var(--danger); }
+    .v3-switch-btn { margin-left: 12px; }
+    .v3-section-title { margin: 0; }
+    .v3-mt-10 { margin-top: 10px; }
+    .v3-mt-12 { margin-top: 12px; }
+    .v3-mt-14 { margin-top: 14px; }
+    .v3-block-label { display: block; margin-top: 10px; }
+    .v3-token-modal-card { max-height: 80vh; display: flex; flex-direction: column; }
+    .v3-token-search-wrap { padding: 0 20px 10px; }
+    .v3-token-list { overflow-y: auto; padding: 0 10px 10px; }
+    .v3-cancel-btn { width: 100%; margin-top: 8px; }
     button.btn-primary-pro {
       width: 100%;
       margin-top: 12px;
@@ -62,24 +87,25 @@
       <a href="index.html" class="nav-link">Home</a>
       <a href="swap.html" class="nav-link">Swap</a>
       <a href="pools.html" class="nav-link">Liquidity Pools</a>
+      <a href="v3.html" class="nav-link active" aria-current="page">V3</a>
       <a href="analytics.html" class="nav-link">Analytics</a>
       <a href="docs.html" class="nav-link">Docs</a>
       <details class="nav-more">
         <summary>More</summary>
         <a href="https://sonevibe-ai.onrender.com/" class="nav-link" target="_blank" rel="noopener noreferrer">AI Control Center<span class="nav-ext" aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>
       </details>
-      <div style="flex-grow:1"></div>
-      <div style="padding: 10px; font-size: 0.8rem; color: var(--text-muted);">
+      <div class="v3-spacer"></div>
+      <div class="v3-net-status">
         Network Status:<br>
-        <span id="statusDot" style="color: var(--warning)">●</span> <span id="connStatus">Syncing...</span>
+        <span id="statusDot" class="v3-status-dot">●</span> <span id="connStatus">Syncing...</span>
       </div>
     </nav>
 
     <div class="main-content">
       <header>
         <div>
-          <h1 style="margin:0; font-size:1.8rem; background: linear-gradient(90deg, #fff, #a5b4fc); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">Uniswap V3</h1>
-          <p style="margin:4px 0 0 0; color:var(--text-muted);">Swap and concentrated liquidity on BNB Chain</p>
+          <h1 class="v3-page-title">Uniswap V3</h1>
+          <p class="v3-page-sub">Swap and concentrated liquidity on BNB Chain</p>
         </div>
         <div class="nav-group">
           <select id="networkSelect" class="network-select" aria-label="Network">
@@ -88,13 +114,13 @@
           <div class="btn-account-wrapper">
             <button type="button" id="btnConnect" class="btn-primary">Connect Wallet</button>
             <div id="accountDropdown" class="account-dropdown">
-              <div style="padding:12px 12px 6px 12px; font-size:0.8rem; color:var(--text-muted); text-transform:uppercase;">Connected Wallet</div>
-              <div style="padding:0 12px 12px 12px; font-size:1.1rem; font-weight:600; color:#fff;" id="dropdownAddress">0x00...000</div>
+              <div class="v3-dd-label">Connected Wallet</div>
+              <div class="v3-dd-addr" id="dropdownAddress">0x00...000</div>
               <div class="menu-divider"></div>
               <div class="menu-item" id="btnCopyAddress"><span>📋</span> Copy Address</div>
               <div class="menu-item" id="btnViewExplorer"><span>🔍</span> View on Explorer</div>
               <div class="menu-divider"></div>
-              <div class="menu-item" id="btnDisconnect" style="color:var(--danger);"><span>🚪</span> Disconnect</div>
+              <div class="menu-item v3-dd-danger" id="btnDisconnect"><span>🚪</span> Disconnect</div>
             </div>
           </div>
         </div>
@@ -116,13 +142,13 @@
       </div>
 
       <div id="deployBanner" class="v3-banner" role="status">
-        <strong>Contracts not deployed yet.</strong>
-        <span> Swap, mint, and position actions stay off until the factory, position manager, router, quoter, and WBNB addresses are set.</span>
+        <strong>Verifying contracts on BNB Chain…</strong>
+        <span> Checking deployed bytecode and factory owner before enabling actions.</span>
       </div>
       <div id="chainBanner" class="v3-banner" role="status" hidden>
         <strong>Wrong network.</strong>
         <span> This page uses BNB Chain (chain id 56).</span>
-        <button type="button" id="btnSwitchChain" class="btn-primary" style="margin-left:12px;">Switch to BNB Chain</button>
+        <button type="button" id="btnSwitchChain" class="btn-primary v3-switch-btn">Switch to BNB Chain</button>
       </div>
 
       <p class="v3-note">This page does not create pools. It only works with pools that already exist.</p>
@@ -203,7 +229,7 @@
             <div class="detail-row"><span>Spender</span><span id="spenderDisplay" class="mono">—</span></div>
           </div>
 
-          <button type="button" id="btnSwapAction" class="btn-primary-pro" disabled>Contracts not deployed yet</button>
+          <button type="button" id="btnSwapAction" class="btn-primary-pro" disabled>Verifying contracts…</button>
           <div id="swapStatus" class="action-status" role="status" aria-live="polite"></div>
         </div>
       </section>
@@ -211,11 +237,11 @@
       <section id="panelPositions" class="v3-panel wide" role="tabpanel" hidden>
         <div class="glass-panel">
           <div class="v3-split">
-            <h3 style="margin:0;">Your positions</h3>
+            <h3 class="v3-section-title">Your positions</h3>
             <button type="button" class="btn-ghost" id="btnRefreshPositions">Refresh</button>
           </div>
           <p class="v3-note">Uncollected fees are read with a static call to collect. They are not a quoted APR. APR is variable, not guaranteed.</p>
-          <div id="positionList" class="v3-pos" style="margin-top:14px;"></div>
+          <div id="positionList" class="v3-pos v3-mt-14"></div>
           <div id="positionStatus" class="action-status" role="status" aria-live="polite"></div>
         </div>
       </section>
@@ -233,7 +259,7 @@
             </div>
             <div class="sp-sub"><span class="balance-label">Balance: <span id="balMintA">—</span></span></div>
           </div>
-          <div class="token-input-box-pro" style="margin-top:10px;">
+          <div class="token-input-box-pro v3-mt-10">
             <div class="token-flex"><label for="mintAmountB">Token B amount</label></div>
             <div class="token-flex-main">
               <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="mintAmountB" class="swap-input-pro" placeholder="0">
@@ -247,10 +273,10 @@
           <div class="v3-note">Fee tier</div>
           <div class="v3-fees" id="mintFeeRow" role="group" aria-label="New position fee tier"></div>
 
-          <div class="token-input-box-pro" style="margin-top:12px;">
+          <div class="token-input-box-pro v3-mt-12">
             <label for="priceMin" id="priceMinLabel">Min price</label>
             <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="priceMin" placeholder="0.0">
-            <label for="priceMax" id="priceMaxLabel" style="display:block; margin-top:10px;">Max price</label>
+            <label for="priceMax" id="priceMaxLabel" class="v3-block-label">Max price</label>
             <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="priceMax" placeholder="0.0">
             <p class="v3-note" id="priceHelp">Prices are token1 per 1 token0, after the pair is sorted by address. The lower price rounds down to the tick spacing. The upper price rounds up.</p>
           </div>
@@ -262,7 +288,7 @@
             <div class="detail-row"><span>Deadline</span><span>20 minutes</span></div>
           </div>
 
-          <button type="button" id="btnMint" class="btn-primary-pro" disabled>Contracts not deployed yet</button>
+          <button type="button" id="btnMint" class="btn-primary-pro" disabled>Verifying contracts…</button>
           <div id="mintStatus" class="action-status" role="status" aria-live="polite"></div>
         </div>
       </section>
@@ -281,15 +307,15 @@
   </div>
 
   <div id="tokenModal" class="modal-overlay">
-    <div class="modal-card" style="max-height: 80vh; display: flex; flex-direction: column;">
+    <div class="modal-card v3-token-modal-card">
       <div class="modal-header">
         <h2 class="modal-title">Select Token</h2>
         <button type="button" class="btn-close" id="closeToken" aria-label="Close">×</button>
       </div>
-      <div style="padding: 0 20px 10px 20px;">
+      <div class="v3-token-search-wrap">
         <input type="text" id="tokenSearch" placeholder="Search name or paste address" autocomplete="off" spellcheck="false">
       </div>
-      <div id="tokenList" class="wallet-grid" style="overflow-y: auto; padding: 0 10px 10px;"></div>
+      <div id="tokenList" class="wallet-grid v3-token-list"></div>
     </div>
   </div>
 
@@ -307,7 +333,7 @@
       </div>
       <p class="v3-note" id="approveExtra"></p>
       <button type="button" id="approveConfirm" class="btn-primary-pro">Approve</button>
-      <button type="button" id="approveCancel" class="btn-ghost" style="width:100%; margin-top:8px;">Cancel</button>
+      <button type="button" id="approveCancel" class="btn-ghost v3-cancel-btn">Cancel</button>
     </div>
   </div>
 

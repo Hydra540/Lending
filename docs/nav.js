@@ -3,7 +3,7 @@
 //  2. Landing / Docs: mobile menu for the top bar when its links are hidden.
 (function () {
   const SITE_LINKS = [
-    ['index.html', 'Home'], ['swap.html', 'Swap'], ['pools.html', 'Pools'],
+    ['index.html', 'Home'], ['swap.html', 'Swap'], ['pools.html', 'Pools'], ['v3.html', 'V3'],
     ['analytics.html', 'Analytics'], ['docs.html', 'Docs'],
   ];
   const SITE_MORE = [];

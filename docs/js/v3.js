@@ -23,12 +23,15 @@
     ],
     deadlineSeconds: 20 * 60,
     defaultSlippagePercent: 0.5,
-    UniswapV3Factory: "",
-    NonfungiblePositionManager: "",
-    SwapRouter: "",
-    QuoterV2: "",
-    WETH9: ""
+    UniswapV3Factory: "0xE8F28c9702526A309EF7B74c3B9d7579861b5fe0",
+    NonfungiblePositionManager: "0x15E861a0b6f6AD1646a3002cfA924D59b114663C",
+    SwapRouter: "0xfb1c199B8C6F906F86961E9b6943edE918Bf454c",
+    QuoterV2: "0x923dc2618Ba7ADe88f9e8CF41b9dF8ea581b3F94",
+    WETH9: "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c"
   };
+
+  const RPC_TIMEOUT_MS = 20000;
+  const TX_WAIT_TIMEOUT_MS = 180000;
 
   const ADDRESS_KEYS = [
     "UniswapV3Factory",
@@ -55,11 +58,13 @@
   const MAX_UINT256 = (1n << 256n) - 1n;
 
   const FACTORY_ABI = [
+    "function owner() view returns (address)",
     "function feeAmountTickSpacing(uint24 fee) view returns (int24)",
     "function getPool(address tokenA, address tokenB, uint24 fee) view returns (address)"
   ];
   const POOL_ABI = [
-    "function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16 observationIndex, uint16 observationCardinality, uint16 observationCardinalityNext, uint8 feeProtocol, bool unlocked)"
+    "function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16 observationIndex, uint16 observationCardinality, uint16 observationCardinalityNext, uint8 feeProtocol, bool unlocked)",
+    "function liquidity() view returns (uint128)"
   ];
   const QUOTER_ABI = [
     "function quoteExactInputSingle((address tokenIn, address tokenOut, uint256 amountIn, uint24 fee, uint160 sqrtPriceLimitX96) params) returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate)"
@@ -131,10 +136,21 @@
     tab: "swap",
     busy: false,
     mathOk: true,
+    contractsVerified: false,
+    verifyingContracts: true,
+    verifyError: null,
     approveWait: null
   };
 
   const $ = (id) => document.getElementById(id);
+
+  function withTimeout(promise, ms, message) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message || "Request timed out. Please try again.")), ms);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  }
 
   function isSet(addr) {
     return typeof addr === "string"
@@ -143,8 +159,12 @@
       && ethers.getAddress(addr) !== ethers.ZeroAddress;
   }
 
+  function allAddressesConfigured() {
+    return ADDRESS_KEYS.every((key) => isSet(V3_CONFIG[key]));
+  }
+
   function contractsReady() {
-    return state.mathOk && ADDRESS_KEYS.every((key) => isSet(V3_CONFIG[key]));
+    return state.mathOk && state.contractsVerified && allAddressesConfigured();
   }
 
   function canSign() {
@@ -488,9 +508,9 @@
     for (const url of V3_CONFIG.rpcUrls) {
       try {
         const provider = new ethers.JsonRpcProvider(url, V3_CONFIG.chainId, { staticNetwork: true });
-        const hex = await provider.send("eth_chainId", []);
+        const hex = await withTimeout(provider.send("eth_chainId", []), RPC_TIMEOUT_MS, "RPC timed out.");
         if (parseInt(hex, 16) !== V3_CONFIG.chainId) throw new Error("RPC is not BNB Chain.");
-        await provider.getBlockNumber();
+        await withTimeout(provider.getBlockNumber(), RPC_TIMEOUT_MS, "RPC timed out.");
         state.rpc = provider;
         return;
       } catch (error) {
@@ -499,6 +519,54 @@
     }
     state.rpc = null;
     throw lastError || new Error("No public RPC responded.");
+  }
+
+  async function verifyContracts() {
+    state.verifyingContracts = true;
+    state.contractsVerified = false;
+    state.verifyError = null;
+    if (!allAddressesConfigured()) {
+      state.verifyingContracts = false;
+      state.verifyError = "One or more V3 contract addresses are missing.";
+      return false;
+    }
+    if (!state.rpc) {
+      state.verifyingContracts = false;
+      state.verifyError = "Could not reach a BNB Chain RPC to verify the deployed contracts.";
+      return false;
+    }
+    try {
+      const codes = await withTimeout(
+        Promise.all(ADDRESS_KEYS.map((key) => state.rpc.getCode(V3_CONFIG[key]))),
+        RPC_TIMEOUT_MS,
+        "Timed out while verifying contract bytecode on BNB Chain."
+      );
+      for (let i = 0; i < ADDRESS_KEYS.length; i++) {
+        const code = codes[i];
+        if (!code || code === "0x" || code.length <= 2) {
+          state.verifyError = ADDRESS_KEYS[i] + " has no contract code at " + V3_CONFIG[ADDRESS_KEYS[i]] + " on BNB Chain.";
+          return false;
+        }
+      }
+      const owner = await withTimeout(
+        factory().owner(),
+        RPC_TIMEOUT_MS,
+        "Timed out while reading factory.owner() on BNB Chain."
+      );
+      if (!isSet(owner)) {
+        state.verifyError = "UniswapV3Factory.owner() returned an invalid address.";
+        return false;
+      }
+      state.contractsVerified = true;
+      state.verifyError = null;
+      return true;
+    } catch (error) {
+      state.contractsVerified = false;
+      state.verifyError = "Contract verification failed: " + explain(error);
+      return false;
+    } finally {
+      state.verifyingContracts = false;
+    }
   }
 
   function factory() {
@@ -654,9 +722,13 @@
   }
 
   async function ensureChain() {
-    if (!state.user || !state.eth) throw new Error("Connect a wallet first.");
+    if (!state.user || !state.eth) throw new Error("Not connected. Connect a wallet first.");
+    state.chainId = await walletChainId();
+    renderBanners();
     if (state.chainId === V3_CONFIG.chainId) return;
     await switchToBnb();
+    state.chainId = await walletChainId();
+    renderBanners();
     if (state.chainId !== V3_CONFIG.chainId) {
       throw new Error("Wrong network. Switch to BNB Chain (chain id 56).");
     }
@@ -708,7 +780,28 @@
   }
 
   function renderBanners() {
-    $("deployBanner").hidden = contractsReady();
+    const banner = $("deployBanner");
+    banner.hidden = contractsReady();
+    if (!contractsReady()) {
+      banner.textContent = "";
+      const strong = document.createElement("strong");
+      const span = document.createElement("span");
+      if (!state.mathOk) {
+        strong.textContent = "Contracts not ready. ";
+        span.textContent = "Price math failed a local check. Actions stay off.";
+      } else if (state.verifyingContracts) {
+        strong.textContent = "Verifying contracts on BNB Chain… ";
+        span.textContent = "Checking deployed bytecode and factory owner before enabling actions.";
+      } else if (state.verifyError) {
+        strong.textContent = "Contracts not ready. ";
+        span.textContent = state.verifyError;
+      } else {
+        strong.textContent = "Contracts not deployed yet. ";
+        span.textContent = "Swap, mint, and position actions stay off until the factory, position manager, router, quoter, and WBNB addresses are verified.";
+      }
+      banner.appendChild(strong);
+      banner.appendChild(span);
+    }
     const wrong = !!(state.user && state.chainId !== V3_CONFIG.chainId);
     $("chainBanner").hidden = !wrong;
     const dot = $("statusDot");
@@ -716,12 +809,18 @@
     if (!state.rpc) {
       dot.style.color = "var(--danger)";
       text.textContent = "Public RPC unavailable";
+    } else if (state.verifyingContracts) {
+      dot.style.color = "var(--warning)";
+      text.textContent = "Verifying contracts…";
+    } else if (!contractsReady()) {
+      dot.style.color = "var(--danger)";
+      text.textContent = "Contracts not ready";
     } else if (wrong) {
       dot.style.color = "var(--warning)";
       text.textContent = "Wrong network";
     } else {
       dot.style.color = "var(--success)";
-      text.textContent = state.user ? "Online" : "Online · wallet not connected";
+      text.textContent = state.user ? "Connected · BNB Chain" : "Not connected · BNB Chain";
     }
     const spender = contractsReady() ? V3_CONFIG.SwapRouter : "—";
     $("spenderDisplay").textContent = spender;
@@ -951,7 +1050,11 @@
     for (let i = 0; i < FEE_CANDIDATES.length; i++) {
       const tier = FEE_CANDIDATES[i];
       try {
-        const spacing = Number(await reader.feeAmountTickSpacing(tier.fee));
+        const spacing = Number(await withTimeout(
+          reader.feeAmountTickSpacing(tier.fee),
+          RPC_TIMEOUT_MS,
+          "Fee tier lookup timed out."
+        ));
         if (spacing > 0) {
           state.fees.push(tier);
           state.spacing[tier.fee] = spacing;
@@ -1007,24 +1110,36 @@
   }
 
   async function poolAt(tokenA, tokenB, fee) {
-    const addr = await factory().getPool(tokenA, tokenB, fee);
+    if (!state.spacing[fee] || state.spacing[fee] <= 0) return null;
+    const addr = await withTimeout(factory().getPool(tokenA, tokenB, fee), RPC_TIMEOUT_MS, "Pool lookup timed out.");
     if (!isSet(addr)) return null;
     const pool = new ethers.Contract(addr, POOL_ABI, state.rpc);
-    const slot0 = await pool.slot0();
-    return { address: ethers.getAddress(addr), sqrtPrice: slot0[0], tick: Number(slot0[1]) };
+    const [slot0, liq] = await withTimeout(
+      Promise.all([pool.slot0(), pool.liquidity()]),
+      RPC_TIMEOUT_MS,
+      "Pool state lookup timed out."
+    );
+    return { address: ethers.getAddress(addr), sqrtPrice: slot0[0], tick: Number(slot0[1]), liquidity: BigInt(liq) };
   }
 
   async function quoteExact(tokenIn, tokenOut, amountIn, fee) {
+    if (!state.spacing[fee] || state.spacing[fee] <= 0) {
+      throw new Error("This fee tier is not enabled on the factory.");
+    }
     const pool = await poolAt(tokenIn, tokenOut, fee);
-    if (!pool) {
-      const error = new Error("No pool for this pair and fee.");
+    if (!pool || pool.liquidity === 0n) {
+      const error = new Error("No liquidity yet.");
       error.code = "NO_POOL";
       throw error;
     }
     const quoter = new ethers.Contract(V3_CONFIG.QuoterV2, QUOTER_ABI, state.rpc);
-    const result = await quoter.quoteExactInputSingle.staticCall(
-      [tokenIn, tokenOut, amountIn, fee, 0],
-      { gasLimit: 1000000 }
+    const result = await withTimeout(
+      quoter.quoteExactInputSingle.staticCall(
+        [tokenIn, tokenOut, amountIn, fee, 0],
+        { gasLimit: 1000000 }
+      ),
+      RPC_TIMEOUT_MS,
+      "Quote timed out."
     );
     return result[0];
   }
@@ -1122,8 +1237,9 @@
     if (!contractsReady()) {
       swapBtn.disabled = true;
       mintBtn.disabled = true;
-      swapBtn.textContent = "Contracts not deployed yet";
-      mintBtn.textContent = "Contracts not deployed yet";
+      const label = state.verifyingContracts ? "Verifying contracts…" : "Contracts not ready";
+      swapBtn.textContent = label;
+      mintBtn.textContent = label;
       return;
     }
     if (!state.user) {
@@ -1170,8 +1286,9 @@
     const status = statusId || "swapStatus";
     if (!token || token.native || amount === 0n) return true;
     if (!token.address || !allowedSpender(spender)) throw new Error("Unexpected spender.");
+    await ensureChain();
     const reader = new ethers.Contract(token.address, ERC20_ABI, state.rpc);
-    const current = await reader.allowance(state.user, spender);
+    const current = await withTimeout(reader.allowance(state.user, spender), RPC_TIMEOUT_MS, "Allowance check timed out.");
     if (current >= amount) return true;
     const needsReset = current > 0n;
     const accepted = await askApproval(
@@ -1183,16 +1300,18 @@
         : "The wallet will ask you to approve this exact amount. It is not an unlimited approval."
     );
     if (!accepted) return false;
+    await ensureChain();
     const erc20 = new ethers.Contract(token.address, ERC20_ABI, state.signer);
     if (needsReset) {
-      setStatus(status, "Confirm the reset to 0 in your wallet.");
+      setStatus(status, "Approving (reset to 0) — waiting for signature…");
       const resetTx = await erc20.approve(spender, 0);
-      await resetTx.wait();
+      setStatus(status, "Approving (reset to 0) — pending…", resetTx.hash);
+      await withTimeout(resetTx.wait(), TX_WAIT_TIMEOUT_MS, "Approval reset confirmation timed out. Check BscScan.");
     }
-    setStatus(status, "Confirm the exact approval in your wallet.");
+    setStatus(status, "Approving — waiting for signature…");
     const tx = await erc20.approve(spender, amount);
-    setStatus(status, "Approval submitted.", tx.hash);
-    await tx.wait();
+    setStatus(status, "Approving — pending…", tx.hash);
+    await withTimeout(tx.wait(), TX_WAIT_TIMEOUT_MS, "Approval confirmation timed out. Check BscScan.");
     setStatus(status, "Approval confirmed.", tx.hash);
     return true;
   }
@@ -1202,7 +1321,7 @@
     if (!contractsReady()) return;
     if (!state.user) { openWallet(); return; }
     if (state.chainId !== V3_CONFIG.chainId) {
-      try { await switchToBnb(); } catch (error) { setStatus("swapStatus", explain(error)); }
+      try { await switchToBnb(); } catch (error) { setStatus("swapStatus", "Failed: " + explain(error)); }
       return;
     }
     state.busy = true;
@@ -1216,11 +1335,12 @@
       const bps = readSlippageBps();
       if (isWrap()) {
         const weth = new ethers.Contract(V3_CONFIG.WETH9, WETH_ABI, state.signer);
+        setStatus("swapStatus", "Waiting for signature…");
         const tx = state.tokenIn.native
           ? await weth.deposit({ value: amountIn })
           : await weth.withdraw(amountIn);
-        setStatus("swapStatus", "Submitted.", tx.hash);
-        await tx.wait();
+        setStatus("swapStatus", "Pending…", tx.hash);
+        await withTimeout(tx.wait(), TX_WAIT_TIMEOUT_MS, "Transaction confirmation timed out. Check BscScan.");
         setStatus("swapStatus", "Confirmed.", tx.hash);
         await refreshBalances();
         scheduleQuote();
@@ -1245,6 +1365,7 @@
         setStatus("swapStatus", "Approval cancelled.");
         return;
       }
+      await ensureChain();
       const latest = await quoteExact(inAddr, outAddr, amountIn, state.fee);
       if (latest < minimum) {
         state.quotedOut = latest;
@@ -1275,19 +1396,20 @@
       ];
       if (nativeOut) calls.push(router.interface.encodeFunctionData("unwrapWETH9", [minimum, state.user]));
       if (value > 0n) calls.push(router.interface.encodeFunctionData("refundETH", []));
+      setStatus("swapStatus", "Waiting for signature…");
       const tx = calls.length === 1
         ? await router.exactInputSingle([
             inAddr, outAddr, state.fee, state.user, dl, amountIn, minimum, 0
           ])
         : await router.multicall(calls, { value });
-      setStatus("swapStatus", "Swap submitted.", tx.hash);
-      await tx.wait();
-      setStatus("swapStatus", "Swap confirmed.", tx.hash);
+      setStatus("swapStatus", "Pending…", tx.hash);
+      await withTimeout(tx.wait(), TX_WAIT_TIMEOUT_MS, "Swap confirmation timed out. Check BscScan.");
+      setStatus("swapStatus", "Confirmed.", tx.hash);
       $("amountIn").value = "";
       await refreshBalances();
       scheduleQuote();
     } catch (error) {
-      setStatus("swapStatus", explain(error));
+      setStatus("swapStatus", "Failed: " + explain(error));
     } finally {
       state.busy = false;
       syncButtons();
@@ -1305,6 +1427,7 @@
     const pair = alignedPair(state.mintA, state.mintB);
     if (!pair) throw new Error("Choose two different tokens.");
     const spacing = state.spacing[state.fee];
+    if (!spacing || spacing <= 0) throw new Error("This fee tier is not enabled on the factory.");
     const ticks = roundTicks($("priceMin").value, $("priceMax").value, spacing, pair.meta0.decimals, pair.meta1.decimals);
     const amountA = parseAmount($("mintAmountA").value, state.mintA.decimals);
     const amountB = parseAmount($("mintAmountB").value, state.mintB.decimals);
@@ -1312,7 +1435,7 @@
     const amounts = pair.amountSide(amountA, amountB);
     const pool = await poolAt(pair.token0, pair.token1, state.fee);
     if (!pool) {
-      const error = new Error("No pool for this pair and fee.");
+      const error = new Error("No liquidity yet. No pool exists for this pair and fee.");
       error.code = "NO_POOL";
       throw error;
     }
@@ -1412,19 +1535,21 @@
         deadline()
       ];
       // The manager only wraps the BNB it uses. refundETH sends the rest back to the caller.
+      await ensureChain();
+      setStatus("mintStatus", "Waiting for signature…");
       const tx = nativeValue > 0n
         ? await npm.multicall([
             npm.interface.encodeFunctionData("mint", [mintArgs]),
             npm.interface.encodeFunctionData("refundETH", [])
           ], { value: nativeValue })
         : await npm.mint(mintArgs);
-      setStatus("mintStatus", "Mint submitted.", tx.hash);
-      await tx.wait();
-      setStatus("mintStatus", "Position minted.", tx.hash);
+      setStatus("mintStatus", "Pending…", tx.hash);
+      await withTimeout(tx.wait(), TX_WAIT_TIMEOUT_MS, "Mint confirmation timed out. Check BscScan.");
+      setStatus("mintStatus", "Confirmed.", tx.hash);
       await refreshBalances();
       if (state.tab === "positions") loadPositions();
     } catch (error) {
-      setStatus("mintStatus", explain(error));
+      setStatus("mintStatus", "Failed: " + explain(error));
     } finally {
       state.busy = false;
       syncButtons();
@@ -1460,15 +1585,15 @@
   async function loadPositions() {
     const list = $("positionList");
     if (!contractsReady()) {
-      list.textContent = "Contracts not deployed yet.";
+      list.textContent = state.verifyingContracts ? "Verifying contracts on BNB Chain…" : "Contracts not ready.";
       return;
     }
     if (!state.user) {
-      list.textContent = "Connect a wallet to see your positions.";
+      list.textContent = "Not connected. Connect a wallet to see your positions.";
       return;
     }
     if (state.chainId !== V3_CONFIG.chainId) {
-      list.textContent = "Switch to BNB Chain (chain id 56) to read positions.";
+      list.textContent = "Wrong network. Switch to BNB Chain (chain id 56) to read positions.";
       return;
     }
     if (!state.rpc) {
@@ -1478,7 +1603,7 @@
     list.textContent = "Reading positions…";
     try {
       const npm = new ethers.Contract(V3_CONFIG.NonfungiblePositionManager, NPM_ABI, state.rpc);
-      const count = await npm.balanceOf(state.user);
+      const count = await withTimeout(npm.balanceOf(state.user), RPC_TIMEOUT_MS, "Timed out reading positions.");
       const total = BigInt(count);
       if (total === 0n) {
         state.positions = [];
@@ -1488,7 +1613,7 @@
       const cap = total > 50n ? 50n : total;
       const ids = [];
       for (let i = 0n; i < cap; i++) {
-        ids.push(await npm.tokenOfOwnerByIndex(state.user, i));
+        ids.push(await withTimeout(npm.tokenOfOwnerByIndex(state.user, i), RPC_TIMEOUT_MS, "Timed out reading position list."));
       }
       const rows = [];
       for (let i = 0; i < ids.length; i++) {
@@ -1503,7 +1628,7 @@
     } catch (error) {
       state.positions = [];
       list.textContent = "";
-      setStatus("positionStatus", explain(error));
+      setStatus("positionStatus", "Failed: " + explain(error));
     }
   }
 
@@ -1632,7 +1757,7 @@
       if (action === "confirm-remove") await decreasePosition(position, card);
       await loadPositions();
     } catch (error) {
-      setStatus("positionStatus", explain(error));
+      setStatus("positionStatus", "Failed: " + explain(error));
     } finally {
       state.busy = false;
       syncButtons();
@@ -1665,6 +1790,7 @@
       const ok1 = await ensureAllowance(position.meta1, amount1, V3_CONFIG.NonfungiblePositionManager, "positionStatus");
       if (!ok1) throw new Error("Approval cancelled.");
     }
+    await ensureChain();
     const sqrtNow = await freshSqrtPrice(position);
     const liquidityNow = liquidityForAmounts(sqrtNow, sqrtA, sqrtB, amount0, amount1);
     if (liquidityNow === 0n) throw new Error("Those amounts do not add liquidity at the current price.");
@@ -1672,15 +1798,16 @@
     if (used0 < min0 || used1 < min1) throw new Error("The price moved. Review the amounts, then submit again.");
     const npm = new ethers.Contract(V3_CONFIG.NonfungiblePositionManager, NPM_ABI, state.signer);
     const increaseArgs = [position.tokenId, amount0, amount1, min0, min1, deadline()];
+    setStatus("positionStatus", "Waiting for signature…");
     const tx = nativeValue > 0n
       ? await npm.multicall([
           npm.interface.encodeFunctionData("increaseLiquidity", [increaseArgs]),
           npm.interface.encodeFunctionData("refundETH", [])
         ], { value: nativeValue })
       : await npm.increaseLiquidity(increaseArgs);
-    setStatus("positionStatus", "Add submitted.", tx.hash);
-    await tx.wait();
-    setStatus("positionStatus", "Liquidity added.", tx.hash);
+    setStatus("positionStatus", "Pending…", tx.hash);
+    await withTimeout(tx.wait(), TX_WAIT_TIMEOUT_MS, "Add liquidity confirmation timed out. Check BscScan.");
+    setStatus("positionStatus", "Confirmed.", tx.hash);
     await refreshBalances();
   }
 
@@ -1692,18 +1819,20 @@
     if (position.liquidity === 0n) throw new Error("This position has no liquidity.");
     const liquidity = pct === 100 ? position.liquidity : position.liquidity * BigInt(pct) / 100n;
     if (liquidity === 0n) throw new Error("That percent is too small to remove.");
+    await ensureChain();
     const sqrtPrice = await freshSqrtPrice(position);
     const sqrtA = getSqrtRatioAtTick(position.tickLower);
     const sqrtB = getSqrtRatioAtTick(position.tickUpper);
     const [out0, out1] = amountsForLiquidity(sqrtPrice, sqrtA, sqrtB, liquidity);
     const bps = readSlippageBps();
     const npm = new ethers.Contract(V3_CONFIG.NonfungiblePositionManager, NPM_ABI, state.signer);
+    setStatus("positionStatus", "Waiting for signature…");
     const tx = await npm.decreaseLiquidity([
       position.tokenId, liquidity, applySlippage(out0, bps), applySlippage(out1, bps), deadline()
     ]);
-    setStatus("positionStatus", "Removal submitted. Collect to receive the tokens.", tx.hash);
-    await tx.wait();
-    setStatus("positionStatus", "Liquidity removed. Collect to receive the tokens.", tx.hash);
+    setStatus("positionStatus", "Pending…", tx.hash);
+    await withTimeout(tx.wait(), TX_WAIT_TIMEOUT_MS, "Remove liquidity confirmation timed out. Check BscScan.");
+    setStatus("positionStatus", "Confirmed. Collect to receive the tokens.", tx.hash);
   }
 
   async function freshSqrtPrice(position) {
@@ -1716,10 +1845,12 @@
     if (position.fees && position.fees[0] === 0n && position.fees[1] === 0n) {
       throw new Error("There are no fees to collect.");
     }
+    await ensureChain();
     const npm = new ethers.Contract(V3_CONFIG.NonfungiblePositionManager, NPM_ABI, state.signer);
     const weth0 = isWethAddress(position.meta0.address);
     const weth1 = isWethAddress(position.meta1.address);
     let tx;
+    setStatus("positionStatus", "Waiting for signature…");
     if (weth0 || weth1) {
       const wethMin = position.fees ? (weth0 ? position.fees[0] : position.fees[1]) : 0n;
       const other = weth0 ? position.meta1.address : position.meta0.address;
@@ -1732,9 +1863,9 @@
     } else {
       tx = await npm.collect([position.tokenId, state.user, MAX_UINT128, MAX_UINT128]);
     }
-    setStatus("positionStatus", "Collect submitted.", tx.hash);
-    await tx.wait();
-    setStatus("positionStatus", (weth0 || weth1) ? "Fees collected. WBNB was paid out as BNB." : "Fees collected.", tx.hash);
+    setStatus("positionStatus", "Pending…", tx.hash);
+    await withTimeout(tx.wait(), TX_WAIT_TIMEOUT_MS, "Collect confirmation timed out. Check BscScan.");
+    setStatus("positionStatus", (weth0 || weth1) ? "Confirmed. WBNB was paid out as BNB." : "Confirmed.", tx.hash);
     await refreshBalances();
   }
 
@@ -1877,6 +2008,7 @@
     } catch (error) {
       setStatus("swapStatus", "Public RPC unavailable.");
     }
+    await verifyContracts();
     renderBanners();
     await loadTokenList();
     await loadFees();
