@@ -79,6 +79,7 @@
     "function balanceOf(address owner) view returns (uint256)",
     "function tokenOfOwnerByIndex(address owner, uint256 index) view returns (uint256)",
     "function positions(uint256 tokenId) view returns (uint96 nonce, address operator, address token0, address token1, uint24 fee, int24 tickLower, int24 tickUpper, uint128 liquidity, uint256 feeGrowthInside0LastX128, uint256 feeGrowthInside1LastX128, uint128 tokensOwed0, uint128 tokensOwed1)",
+    "function createAndInitializePoolIfNecessary(address token0, address token1, uint24 fee, uint160 sqrtPriceX96) payable returns (address pool)",
     "function mint((address token0, address token1, uint24 fee, int24 tickLower, int24 tickUpper, uint256 amount0Desired, uint256 amount1Desired, uint256 amount0Min, uint256 amount1Min, address recipient, uint256 deadline) params) payable returns (uint256 tokenId, uint128 liquidity, uint256 amount0, uint256 amount1)",
     "function increaseLiquidity((uint256 tokenId, uint256 amount0Desired, uint256 amount1Desired, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) payable returns (uint128 liquidity, uint256 amount0, uint256 amount1)",
     "function decreaseLiquidity((uint256 tokenId, uint128 liquidity, uint256 amount0Min, uint256 amount1Min, uint256 deadline) params) payable returns (uint256 amount0, uint256 amount1)",
@@ -139,6 +140,10 @@
     contractsVerified: false,
     verifyingContracts: true,
     verifyError: null,
+    fullRange: false,
+    rangePreset: null,
+    mintPool: null,
+    mintIsNewPool: false,
     approveWait: null
   };
 
@@ -207,7 +212,7 @@
   // ---------------------------------------------------------------------------
   function getSqrtRatioAtTick(tick) {
     const absTick = tick < 0 ? -tick : tick;
-    if (absTick > MAX_TICK) throw new Error("Tick is outside the Uniswap V3 range.");
+    if (absTick > MAX_TICK) throw new Error("Tick is outside the V3 range.");
     let ratio = (absTick & 0x1) !== 0
       ? 0xfffcb933bd6fad37aa2d162d1a594001n
       : 0x100000000000000000000000000000000n;
@@ -250,7 +255,7 @@
 
   function getTickAtSqrtRatio(sqrtPriceX96) {
     if (sqrtPriceX96 < MIN_SQRT_RATIO || sqrtPriceX96 >= MAX_SQRT_RATIO) {
-      throw new Error("Price is outside the Uniswap V3 range.");
+      throw new Error("Price is outside the V3 range.");
     }
     const ratio = sqrtPriceX96 << 32n;
     const msb = floorLog2(ratio);
@@ -984,6 +989,7 @@
       : "token1 per 1 token0";
     $("priceMinLabel").textContent = "Min price (" + label + ")";
     $("priceMaxLabel").textContent = "Max price (" + label + ")";
+    if ($("initPriceLabel")) $("initPriceLabel").textContent = "Starting price (" + label + ")";
   }
 
   function alignedPair(tokenA, tokenB) {
@@ -1261,7 +1267,7 @@
     else if (state.needsApproval) swapBtn.textContent = "Approve exact amount";
     else swapBtn.textContent = "Swap";
     mintBtn.disabled = state.busy || state.fee == null;
-    mintBtn.textContent = "Mint position";
+    mintBtn.textContent = state.mintIsNewPool ? "Create pool & mint position" : "Mint position";
   }
 
   async function askApproval(symbol, amountText, spender, extra) {
@@ -1422,23 +1428,101 @@
     mintTimer = setTimeout(runMintPreview, 300);
   }
 
+  function syncRangePresets() {
+    document.querySelectorAll("#rangePresetRow [data-range]").forEach((btn) => {
+      const mode = btn.getAttribute("data-range");
+      btn.setAttribute("aria-pressed", state.rangePreset === mode ? "true" : "false");
+    });
+  }
+
+  function formatSqrtPriceHuman(sqrtPrice, decimals0, decimals1) {
+    const exp = decimals0 - decimals1;
+    let num = sqrtPrice * sqrtPrice;
+    let den = 1n << 192n;
+    if (exp >= 0) num *= 10n ** BigInt(exp);
+    else den *= 10n ** BigInt(-exp);
+    return formatRatio(num, den, 8);
+  }
+
+  function formatCleanNumber(n) {
+    if (!Number.isFinite(n) || n <= 0) return "";
+    if (n >= 1000) return n.toFixed(2).replace(/\.?0+$/, "");
+    if (n >= 1) return n.toFixed(6).replace(/\.?0+$/, "");
+    return n.toPrecision(6).replace(/\.?0+$/, "");
+  }
+
+  async function applyRangePreset(mode) {
+    state.rangePreset = mode;
+    if (mode === "full") {
+      state.fullRange = true;
+      $("priceMin").value = "0";
+      $("priceMax").value = "∞";
+      syncRangePresets();
+      scheduleMintPreview();
+      return;
+    }
+    state.fullRange = false;
+    syncRangePresets();
+    const pair = alignedPair(state.mintA, state.mintB);
+    if (!pair) {
+      setStatus("mintStatus", "Choose two different tokens first.");
+      return;
+    }
+    let centerText = null;
+    if (state.mintPool && state.mintPool.sqrtPrice > 0n) {
+      centerText = formatSqrtPriceHuman(state.mintPool.sqrtPrice, pair.meta0.decimals, pair.meta1.decimals);
+    } else if ($("initPrice") && $("initPrice").value.trim()) {
+      centerText = $("initPrice").value.trim().replace(",", ".");
+    }
+    const center = centerText ? Number(centerText) : NaN;
+    if (!Number.isFinite(center) || center <= 0) {
+      setStatus("mintStatus", "Enter a starting price first to calculate a ±" + mode + "% range.");
+      return;
+    }
+    const pct = Number(mode) / 100;
+    $("priceMin").value = formatCleanNumber(center * (1 - pct));
+    $("priceMax").value = formatCleanNumber(center * (1 + pct));
+    setStatus("mintStatus", "");
+    scheduleMintPreview();
+  }
+
   async function describeMint() {
     if (!contractsReady() || !state.rpc || state.fee == null) return null;
     const pair = alignedPair(state.mintA, state.mintB);
     if (!pair) throw new Error("Choose two different tokens.");
     const spacing = state.spacing[state.fee];
     if (!spacing || spacing <= 0) throw new Error("This fee tier is not enabled on the factory.");
-    const ticks = roundTicks($("priceMin").value, $("priceMax").value, spacing, pair.meta0.decimals, pair.meta1.decimals);
+    const existing = await poolAt(pair.token0, pair.token1, state.fee);
+    const hasInit = !!(existing && existing.sqrtPrice > 0n);
+    state.mintPool = hasInit ? existing : null;
+    state.mintIsNewPool = !hasInit;
+    let pool;
+    if (hasInit) {
+      pool = existing;
+    } else {
+      const initText = $("initPrice") ? $("initPrice").value : "";
+      const initSqrt = sqrtPriceFromHuman(initText, pair.meta0.decimals, pair.meta1.decimals);
+      if (initSqrt < MIN_SQRT_RATIO || initSqrt >= MAX_SQRT_RATIO) {
+        throw new Error("Starting price is outside the supported range.");
+      }
+      pool = {
+        address: existing ? existing.address : null,
+        sqrtPrice: initSqrt,
+        tick: getTickAtSqrtRatio(initSqrt),
+        liquidity: 0n
+      };
+    }
+    let ticks;
+    if (state.fullRange) {
+      const bounds = usableTicks(spacing);
+      ticks = { tickLower: bounds.min, tickUpper: bounds.max };
+    } else {
+      ticks = roundTicks($("priceMin").value, $("priceMax").value, spacing, pair.meta0.decimals, pair.meta1.decimals);
+    }
     const amountA = parseAmount($("mintAmountA").value, state.mintA.decimals);
     const amountB = parseAmount($("mintAmountB").value, state.mintB.decimals);
     if (amountA == null || amountB == null) throw new Error("Enter valid amounts.");
     const amounts = pair.amountSide(amountA, amountB);
-    const pool = await poolAt(pair.token0, pair.token1, state.fee);
-    if (!pool) {
-      const error = new Error("No liquidity yet. No pool exists for this pair and fee.");
-      error.code = "NO_POOL";
-      throw error;
-    }
     const sqrtA = getSqrtRatioAtTick(ticks.tickLower);
     const sqrtB = getSqrtRatioAtTick(ticks.tickUpper);
     const liquidity = liquidityForAmounts(pool.sqrtPrice, sqrtA, sqrtB, amounts.amount0, amounts.amount1);
@@ -1447,7 +1531,7 @@
       : amountsForLiquidity(pool.sqrtPrice, sqrtA, sqrtB, liquidity);
     const bps = readSlippageBps();
     return {
-      pair, ticks, pool, amounts, liquidity,
+      pair, ticks, pool, isNewPool: !hasInit, amounts, liquidity,
       min0: applySlippage(used0, bps),
       min1: applySlippage(used1, bps),
       used0, used1
@@ -1460,25 +1544,64 @@
       $("mintMinPreview").textContent = "—";
       return;
     }
+    const pair = alignedPair(state.mintA, state.mintB);
+    const poolInfo = $("mintPoolInfo");
+    const initBox = $("initPriceBox");
+    if (!pair || state.fee == null || !state.rpc) {
+      state.mintPool = null;
+      state.mintIsNewPool = false;
+      if (poolInfo) poolInfo.textContent = "Select two different tokens to check the pool price.";
+      if (initBox) initBox.hidden = true;
+      $("tickPreview").textContent = "—";
+      $("mintMinPreview").textContent = "—";
+      syncButtons();
+      return;
+    }
+    try {
+      const existing = await poolAt(pair.token0, pair.token1, state.fee);
+      const hasInit = !!(existing && existing.sqrtPrice > 0n);
+      state.mintPool = hasInit ? existing : null;
+      state.mintIsNewPool = !hasInit;
+      if (hasInit) {
+        const cur = formatSqrtPriceHuman(existing.sqrtPrice, pair.meta0.decimals, pair.meta1.decimals);
+        if (poolInfo) {
+          poolInfo.textContent = "Current pool price: 1 " + pair.meta0.symbol + " = " + cur + " " + pair.meta1.symbol
+            + (existing.liquidity === 0n ? " (no liquidity yet)" : "");
+        }
+        if (initBox) initBox.hidden = true;
+      } else {
+        if (poolInfo) {
+          poolInfo.textContent = "No pool exists yet for " + pair.meta0.symbol + " / " + pair.meta1.symbol
+            + " (" + feeLabel(state.fee) + "). Enter a starting price below to create and initialize it.";
+        }
+        if (initBox) initBox.hidden = false;
+      }
+      syncButtons();
+    } catch (error) {
+      if (poolInfo) poolInfo.textContent = "Could not check pool status: " + explain(error);
+    }
+
     try {
       const plan = await describeMint();
       if (!plan) return;
-      const low = formatHumanPrice(plan.ticks.tickLower, plan.pair.meta0.decimals, plan.pair.meta1.decimals);
-      const high = formatHumanPrice(plan.ticks.tickUpper, plan.pair.meta0.decimals, plan.pair.meta1.decimals);
+      const rangeText = state.fullRange
+        ? "Full range (0 – ∞)"
+        : formatHumanPrice(plan.ticks.tickLower, plan.pair.meta0.decimals, plan.pair.meta1.decimals)
+          + " – " + formatHumanPrice(plan.ticks.tickUpper, plan.pair.meta0.decimals, plan.pair.meta1.decimals);
       const inside = plan.pool.tick >= plan.ticks.tickLower && plan.pool.tick < plan.ticks.tickUpper;
       $("tickPreview").textContent = plan.ticks.tickLower + " to " + plan.ticks.tickUpper
-        + " (" + low + " – " + high + ", " + (inside ? "current price inside" : "current price outside") + ")";
+        + " (" + rangeText + ", " + (inside ? "price inside" : "price outside") + ")";
       $("mintMinPreview").textContent = trimUnits(plan.min0, plan.pair.meta0.decimals) + " " + plan.pair.meta0.symbol
         + " and " + trimUnits(plan.min1, plan.pair.meta1.decimals) + " " + plan.pair.meta1.symbol;
       if (plan.liquidity === 0n && (plan.amounts.amount0 > 0n || plan.amounts.amount1 > 0n)) {
-        setStatus("mintStatus", "Those amounts do not add liquidity at the current price.");
+        setStatus("mintStatus", "Those amounts do not add liquidity at this price.");
       } else {
         setStatus("mintStatus", "");
       }
     } catch (error) {
       $("tickPreview").textContent = "—";
       $("mintMinPreview").textContent = "—";
-      if ($("priceMin").value || $("priceMax").value || $("mintAmountA").value || $("mintAmountB").value) {
+      if (state.fullRange || $("priceMin").value || $("priceMax").value || $("mintAmountA").value || $("mintAmountB").value || ($("initPrice") && $("initPrice").value)) {
         setStatus("mintStatus", explain(error));
       }
     }
@@ -1536,17 +1659,26 @@
       ];
       // The manager only wraps the BNB it uses. refundETH sends the rest back to the caller.
       await ensureChain();
+      const calls = [];
+      if (again.isNewPool) {
+        calls.push(npm.interface.encodeFunctionData("createAndInitializePoolIfNecessary", [
+          plan.pair.token0,
+          plan.pair.token1,
+          state.fee,
+          again.pool.sqrtPrice
+        ]));
+      }
+      calls.push(npm.interface.encodeFunctionData("mint", [mintArgs]));
+      if (nativeValue > 0n) calls.push(npm.interface.encodeFunctionData("refundETH", []));
       setStatus("mintStatus", "Waiting for signature…");
-      const tx = nativeValue > 0n
-        ? await npm.multicall([
-            npm.interface.encodeFunctionData("mint", [mintArgs]),
-            npm.interface.encodeFunctionData("refundETH", [])
-          ], { value: nativeValue })
+      const tx = calls.length > 1
+        ? await npm.multicall(calls, nativeValue > 0n ? { value: nativeValue } : {})
         : await npm.mint(mintArgs);
       setStatus("mintStatus", "Pending…", tx.hash);
       await withTimeout(tx.wait(), TX_WAIT_TIMEOUT_MS, "Mint confirmation timed out. Check BscScan.");
       setStatus("mintStatus", "Confirmed.", tx.hash);
       await refreshBalances();
+      await runMintPreview();
       if (state.tab === "positions") loadPositions();
     } catch (error) {
       setStatus("mintStatus", "Failed: " + explain(error));
@@ -1688,8 +1820,14 @@
       card.textContent = position.refused;
       return card;
     }
+    const spacing = state.spacing[position.fee];
+    const bounds = spacing ? usableTicks(spacing) : null;
+    const isFull = !!(bounds && position.tickLower === bounds.min && position.tickUpper === bounds.max);
     const low = formatHumanPrice(position.tickLower, position.meta0.decimals, position.meta1.decimals);
     const high = formatHumanPrice(position.tickUpper, position.meta0.decimals, position.meta1.decimals);
+    const rangeLabel = isFull
+      ? "Full range (0 – ∞)"
+      : low + " – " + high + " " + position.meta1.symbol + " per " + position.meta0.symbol;
     const rangeState = position.inRange == null ? "—" : (position.inRange ? "In range" : "Out of range");
     const feeText = position.fees
       ? trimUnits(position.fees[0], position.meta0.decimals) + " " + position.meta0.symbol
@@ -1699,8 +1837,7 @@
       + '<div class="v3-pos-head"><strong>#' + esc(position.tokenId.toString()) + " "
       + esc(position.meta0.symbol) + " / " + esc(position.meta1.symbol) + "</strong><span>"
       + esc(feeLabel(position.fee)) + "</span></div>"
-      + '<div class="detail-row"><span>Range</span><span>' + esc(low) + " – " + esc(high) + " "
-      + esc(position.meta1.symbol) + " per " + esc(position.meta0.symbol) + "</span></div>"
+      + '<div class="detail-row"><span>Range</span><span>' + esc(rangeLabel) + "</span></div>"
       + '<div class="detail-row"><span>Status</span><span class="' + (position.inRange == null ? "" : (position.inRange ? "tag-ok" : "tag-bad")) + '">'
       + esc(rangeState) + "</span></div>"
       + '<div class="detail-row"><span>Liquidity</span><span class="mono">' + esc(position.liquidity.toString()) + "</span></div>"
@@ -1945,8 +2082,19 @@
     $("btnSwapAction").onclick = onSwapClick;
     $("btnMint").onclick = onMintClick;
     $("btnRefreshPositions").onclick = () => loadPositions();
-    ["priceMin", "priceMax", "mintAmountA", "mintAmountB"].forEach((id) => {
-      $(id).addEventListener("input", scheduleMintPreview);
+    ["priceMin", "priceMax"].forEach((id) => {
+      $(id).addEventListener("input", () => {
+        state.fullRange = false;
+        state.rangePreset = null;
+        syncRangePresets();
+        scheduleMintPreview();
+      });
+    });
+    ["mintAmountA", "mintAmountB", "initPrice"].forEach((id) => {
+      if ($(id)) $(id).addEventListener("input", scheduleMintPreview);
+    });
+    document.querySelectorAll("#rangePresetRow [data-range]").forEach((button) => {
+      button.onclick = () => applyRangePreset(button.getAttribute("data-range"));
     });
     $("slippageInput").addEventListener("input", () => {
       slippageLabel();
