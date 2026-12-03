@@ -67,18 +67,18 @@
 
       <div class="overview-grid">
         <div class="glass-panel stat-card">
-          <h3>WBNB price (V3 pool)</h3>
-          <div class="stat-value" id="statPrice">—</div>
+          <h3>BNB price</h3>
+          <div class="stat-value" id="statPrice"><span class="v3-skel v3-skel-lg"></span></div>
           <div class="v3-stat-sub" id="statPriceSub">Read from slot0 of the USDT / WBNB 0.05% pool.</div>
         </div>
         <div class="glass-panel stat-card">
           <h3>Enabled fee tiers</h3>
-          <div class="stat-value" id="statTiers">—</div>
+          <div class="stat-value" id="statTiers"><span class="v3-skel v3-skel-lg"></span></div>
           <div class="v3-stat-sub">From factory.feeAmountTickSpacing.</div>
         </div>
         <div class="glass-panel stat-card">
           <h3>Contracts</h3>
-          <div class="stat-value" id="statVerified">—</div>
+          <div class="stat-value" id="statVerified"><span class="v3-skel v3-skel-lg"></span></div>
           <div class="v3-stat-sub" id="statVerifiedSub">Bytecode and factory owner checked on load.</div>
         </div>
       </div>
@@ -101,74 +101,68 @@
 
       <section id="panelSwap" class="v3-panel" role="tabpanel">
         <div class="swap-card-pro">
-          <div class="swap-header-pro">
+          <div class="swap-header-pro v3-card-head">
             <h3>Swap</h3>
-            <span id="slippageSmall" class="sp-slip-pill">0.5% slippage</span>
+            <div class="v3-head-tools">
+              <button type="button" class="v3-slip-pill" id="slippageSmall" data-open-settings aria-label="Slippage settings">0.5% slippage</button>
+              <button type="button" class="v3-gear" data-open-settings aria-label="Transaction settings">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
+            </div>
           </div>
 
-          <div class="sp-settings" id="slipBox">
-            <div class="sp-settings-row">
-              <label for="slippageInput">Max slippage</label>
-              <span id="slippageDisplay" class="sp-slip-val">0.5%</span>
-            </div>
-            <div class="v3-slip-row">
-              <button type="button" class="btn-ghost" data-slip="0.1">0.1%</button>
-              <button type="button" class="btn-ghost" data-slip="0.5">0.5%</button>
-              <button type="button" class="btn-ghost" data-slip="1">1%</button>
-              <input id="slippageInput" class="slip-custom" inputmode="decimal" autocomplete="off" value="0.5" aria-label="Custom slippage percent">
-            </div>
-            <p class="sp-settings-note">The transaction reverts if the price moves against you by more than this. The deadline is 20 minutes. APR is variable, not guaranteed.</p>
-            <p class="v3-note" id="slippageMsg" role="status"></p>
-          </div>
-
-          <div class="token-input-box-pro">
+          <div class="token-input-box-pro v3-box">
             <div class="token-flex"><label for="amountIn">You pay</label></div>
             <div class="token-flex-main">
               <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="amountIn" class="swap-input-pro" placeholder="0">
-              <button type="button" class="token-badge-pro" id="tokenInBtn" aria-label="Select token to pay">
-                <img alt="" id="imgIn" src="icons/bnb.png" width="24" height="24"> <span id="symIn">BNB</span>
+              <button type="button" class="token-badge-pro v3-token-btn" id="tokenInBtn" aria-label="Select token to pay">
+                <img alt="" id="imgIn" src="icons/bnb.png" width="24" height="24"> <span id="symIn">BNB</span> <span class="v3-caret" aria-hidden="true">▾</span>
               </button>
             </div>
-            <div class="sp-sub">
-              <span class="balance-label">Balance: <span id="balIn">—</span></span>
-              <span class="sp-chips">
+            <div class="v3-box-foot">
+              <span class="v3-usd" id="usdIn" title="Approximate value from an on-chain price"></span>
+              <span class="v3-bal">
+                <span class="balance-label">Balance: <span id="balIn">—</span></span>
                 <button type="button" class="sp-chip" id="btnHalf">50%</button>
                 <button type="button" class="sp-chip" id="btnMax">MAX</button>
               </span>
             </div>
           </div>
 
-          <div class="swap-arrow-pro">
+          <div class="swap-arrow-pro v3-arrow">
             <button type="button" class="btn-arrow-pro" id="btnSwitchTokens" aria-label="Switch tokens">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><polyline points="19 12 12 19 5 12"/></svg>
             </button>
           </div>
 
-          <div class="token-input-box-pro">
+          <div class="token-input-box-pro v3-box">
             <div class="token-flex"><label for="amountOut">You receive</label></div>
             <div class="token-flex-main">
-              <input type="text" id="amountOut" class="swap-input-pro" placeholder="—" readonly>
-              <button type="button" class="token-badge-pro" id="tokenOutBtn" aria-label="Select token to receive">
-                <img alt="" id="imgOut" src="icons/token.svg" width="24" height="24"> <span id="symOut">Select</span>
+              <input type="text" id="amountOut" class="swap-input-pro" placeholder="0" readonly>
+              <button type="button" class="token-badge-pro v3-token-btn" id="tokenOutBtn" aria-label="Select token to receive">
+                <img alt="" id="imgOut" src="icons/token.svg" width="24" height="24"> <span id="symOut">Select</span> <span class="v3-caret" aria-hidden="true">▾</span>
               </button>
             </div>
-            <div class="sp-sub">
-              <span class="balance-label">Balance: <span id="balOut">—</span></span>
+            <div class="v3-box-foot">
+              <span class="v3-usd"><span id="usdOut" title="Approximate value from an on-chain price"></span> <span id="usdImpact"></span></span>
+              <span class="v3-bal"><span class="balance-label">Balance: <span id="balOut">—</span></span></span>
             </div>
           </div>
 
-          <div class="v3-section-label"><span id="feeLabel">Fee tier</span><span class="v3-note" id="feeChosen"></span></div>
+          <button type="button" class="v3-rate-line" id="rateDisplay" aria-label="Invert rate">—</button>
+
+          <div class="v3-section-label"><span id="feeLabel">Fee tier</span><span class="v3-note v3-m0" id="feeChosen"></span></div>
           <div class="v3-fees" id="feeRow" role="group" aria-label="Fee tier"></div>
           <p class="v3-note" id="feeHint">Fee tiers load from the factory. Auto picks the enabled tier with the best on-chain quote.</p>
 
           <div class="swap-details" id="swapDetails">
-            <div class="detail-row"><span>Rate</span><button type="button" class="sp-rate" id="rateDisplay" aria-label="Invert rate">—</button></div>
             <div class="detail-row"><span>Price impact</span><span id="impactDisplay">—</span></div>
             <div class="detail-row"><span>Minimum received</span><span id="minReceivedDisplay">—</span></div>
             <div class="detail-row"><span>Route</span><span id="routeDisplay" class="v3-route">—</span></div>
+            <div class="detail-row" id="tvlRow" hidden><span>Pool TVL</span><span id="tvlDisplay" class="v3-tvl-val"></span></div>
             <div class="detail-row"><span>Max slippage</span><span id="slipDetail">0.5%</span></div>
             <div class="detail-row"><span>Deadline</span><span>20 minutes</span></div>
-            <div class="detail-row"><span>Spender</span><span id="spenderDisplay" class="mono">—</span></div>
+            <div class="detail-row"><span>Spender</span><span id="spenderDisplay" class="mono v3-small">—</span></div>
           </div>
           <div id="impactWarn" class="v3-alert warn" role="alert" hidden></div>
 
@@ -196,9 +190,14 @@
 
       <section id="panelNew" class="v3-panel" role="tabpanel" hidden>
         <div class="swap-card-pro">
-          <div class="swap-header-pro v3-split">
+          <div class="swap-header-pro v3-card-head">
             <h3>New position</h3>
-            <span class="sp-slip-pill" id="mintSlipPill">0.5% slippage</span>
+            <div class="v3-head-tools">
+              <button type="button" class="v3-slip-pill" id="mintSlipPill" data-open-settings aria-label="Slippage settings">0.5% slippage</button>
+              <button type="button" class="v3-gear" data-open-settings aria-label="Transaction settings">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
+            </div>
           </div>
 
           <div class="v3-section-label"><span>Select pair</span></div>
@@ -225,7 +224,7 @@
           </div>
 
           <div class="v3-section-label">
-            <span>Price range</span>
+            <span>Set price range</span>
             <button type="button" class="v3-mini" id="mintInvertBtn" aria-label="Invert price direction">⇄ <span id="mintDirLabel">token1 per token0</span></button>
           </div>
           <div class="v3-fees" id="rangePresetRow" role="group" aria-label="Price range presets">
@@ -267,9 +266,10 @@
               <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="mintAmountA" class="swap-input-pro" placeholder="0" aria-label="Token A amount">
               <span class="v3-dep-token"><img alt="" id="imgDepA" src="icons/bnb.png" width="24" height="24"> <span id="symDepA">BNB</span></span>
             </div>
-            <div class="sp-sub">
+            <div class="v3-box-foot">
+              <span class="v3-usd" id="usdMintA" title="Approximate value from an on-chain price"></span>
+              <span class="v3-bal">
               <span class="balance-label">Balance: <span id="balMintA">—</span></span>
-              <span class="sp-chips">
                 <button type="button" class="sp-chip" data-fill="A" data-pct="25">25%</button>
                 <button type="button" class="sp-chip" data-fill="A" data-pct="50">50%</button>
                 <button type="button" class="sp-chip" data-fill="A" data-pct="75">75%</button>
@@ -282,9 +282,10 @@
               <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="mintAmountB" class="swap-input-pro" placeholder="0" aria-label="Token B amount">
               <span class="v3-dep-token"><img alt="" id="imgDepB" src="icons/token.svg" width="24" height="24"> <span id="symDepB">Select</span></span>
             </div>
-            <div class="sp-sub">
+            <div class="v3-box-foot">
+              <span class="v3-usd" id="usdMintB" title="Approximate value from an on-chain price"></span>
+              <span class="v3-bal">
               <span class="balance-label">Balance: <span id="balMintB">—</span></span>
-              <span class="sp-chips">
                 <button type="button" class="sp-chip" data-fill="B" data-pct="25">25%</button>
                 <button type="button" class="sp-chip" data-fill="B" data-pct="50">50%</button>
                 <button type="button" class="sp-chip" data-fill="B" data-pct="75">75%</button>
@@ -295,6 +296,7 @@
           <p class="v3-note" id="mintSideNote" role="status"></p>
 
           <div class="swap-details" id="mintDetails">
+            <div class="detail-row"><span>Deposit value</span><span id="mintUsdTotal" title="Approximate value from on-chain prices">—</span></div>
             <div class="detail-row"><span>Range</span><span id="rangePreview">—</span></div>
             <div class="detail-row"><span>Ticks</span><span id="tickPreview">—</span></div>
             <div class="detail-row"><span>Minimum amounts</span><span id="mintMinPreview">—</span></div>
@@ -302,7 +304,7 @@
             <div class="detail-row"><span>Spender</span><span id="mintSpender" class="mono">—</span></div>
             <div class="detail-row"><span>Deadline</span><span>20 minutes</span></div>
           </div>
-          <p class="v3-note">Slippage is set in the Swap tab settings. Trading fees earned by a position are variable, not guaranteed.</p>
+          <p class="v3-note">Trading fees earned by a position are variable, not guaranteed.</p>
 
           <button type="button" id="btnMint" class="btn-primary-pro" disabled>Verifying contracts…</button>
           <div id="mintStatus" class="action-status" role="status" aria-live="polite"></div>
@@ -329,11 +331,75 @@
         <button type="button" class="btn-close" id="closeToken" aria-label="Close">×</button>
       </div>
       <div class="v3-token-search-wrap">
-        <input type="text" id="tokenSearch" placeholder="Search name or paste address" autocomplete="off" spellcheck="false">
+        <input type="text" id="tokenSearch" placeholder="Search name or paste address" autocomplete="off" spellcheck="false" aria-label="Search tokens">
+        <div class="v3-common" id="tokenCommon" aria-label="Common tokens"></div>
       </div>
-      <div id="tokenList" class="wallet-grid v3-token-list"></div>
+      <div id="tokenImport" class="v3-import" hidden></div>
+      <div id="tokenList" class="v3-token-list" role="listbox" aria-label="Tokens"></div>
     </div>
   </div>
+
+  <div id="settingsModal" class="modal-overlay">
+    <div class="modal-card v3-settings-card">
+      <div class="modal-header">
+        <h2 class="modal-title">Transaction settings</h2>
+        <button type="button" class="btn-close" id="closeSettings" aria-label="Close">×</button>
+      </div>
+      <div class="v3-set-block">
+        <div class="v3-split"><label for="slippageInput" class="v3-set-label">Max slippage</label><span id="slippageDisplay" class="sp-slip-val">0.5%</span></div>
+        <div class="v3-seg" role="group" aria-label="Slippage presets">
+          <button type="button" data-slip="auto">Auto</button>
+          <button type="button" data-slip="0.1">0.1%</button>
+          <button type="button" data-slip="0.5">0.5%</button>
+          <button type="button" data-slip="1">1%</button>
+          <span class="v3-seg-input"><input id="slippageInput" inputmode="decimal" autocomplete="off" value="0.5" aria-label="Custom slippage percent"><span>%</span></span>
+        </div>
+        <p class="v3-note" id="slippageMsg" role="status"></p>
+        <p class="v3-note">Your transaction reverts if the price moves against you by more than this. Auto uses 0.5%. Maximum 5%.</p>
+      </div>
+      <div class="v3-set-block">
+        <div class="v3-split"><span class="v3-set-label">Transaction deadline</span><span class="sp-slip-val">20 minutes</span></div>
+        <p class="v3-note">Fixed for safety. A transaction that is not mined within 20 minutes reverts.</p>
+      </div>
+      <button type="button" class="btn-primary-pro" id="settingsDone">Done</button>
+    </div>
+  </div>
+
+  <div id="reviewModal" class="modal-overlay">
+    <div class="modal-card v3-review-card">
+      <div class="modal-header">
+        <h2 class="modal-title">Review swap</h2>
+        <button type="button" class="btn-close" id="closeReview" aria-label="Close">×</button>
+      </div>
+      <div class="v3-review-leg">
+        <span class="v3-review-k">You pay</span>
+        <div class="v3-review-amt"><strong id="revInAmt">—</strong><span id="revInSym"></span></div>
+        <span class="v3-usd" id="revInUsd"></span>
+      </div>
+      <div class="v3-review-arrow" aria-hidden="true">↓</div>
+      <div class="v3-review-leg">
+        <span class="v3-review-k">You receive (estimated)</span>
+        <div class="v3-review-amt"><strong id="revOutAmt">—</strong><span id="revOutSym"></span></div>
+        <span class="v3-usd" id="revOutUsd"></span>
+      </div>
+      <div class="swap-details">
+        <div class="detail-row"><span>Rate</span><span id="revRate">—</span></div>
+        <div class="detail-row"><span>Price impact</span><span id="revImpact">—</span></div>
+        <div class="detail-row"><span>Minimum received</span><span id="revMin">—</span></div>
+        <div class="detail-row"><span>Fee tier</span><span id="revFee">—</span></div>
+        <div class="detail-row"><span>Route</span><span id="revRoute" class="v3-route">—</span></div>
+        <div class="detail-row"><span>Network fee</span><span id="revGas">—</span></div>
+        <div class="detail-row"><span>Max slippage · Deadline</span><span id="revSlip">—</span></div>
+      </div>
+      <div id="revWarn" class="v3-alert bad" role="alert" hidden></div>
+      <label class="v3-check" id="revAckRow" hidden><input type="checkbox" id="revAck"> I understand that I will receive much less than the pool price.</label>
+      <p class="v3-note" id="revApproveNote" hidden></p>
+      <button type="button" id="reviewConfirm" class="btn-primary-pro">Confirm swap</button>
+      <button type="button" id="reviewCancel" class="btn-ghost v3-cancel-btn">Cancel</button>
+    </div>
+  </div>
+
+  <div id="toastStack" class="v3-toasts" aria-live="polite"></div>
 
   <div id="approveModal" class="modal-overlay">
     <div class="modal-card">

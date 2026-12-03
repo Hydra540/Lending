@@ -62,6 +62,22 @@
   const GAS_RESERVE_WEI = 3000000000000000n; // 0.003 BNB
   const IMPACT_WARN_PPM = 30000n; // 3%
   const IMPACT_DANGER_PPM = 100000n; // 10%
+  const TVL_CACHE_MS = 30000;
+  const USD_CACHE_MS = 60000;
+  // Stablecoins counted as ≈ $1, matched by address only (a token named "USDT" is not enough).
+  const STABLE_ADDRESSES = [
+    "0x55d398326f99059ff775485246999027b3197955", // USDT (BSC-USD)
+    "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", // USDC
+    "0xe9e7cea3dedca5984780bafc599bd69add087d56", // BUSD
+    "0xc5f0f7b66764f6ec8c8dff7ba683102295e16409", // FDUSD
+    "0x8d0d000ee44948fc98c9b98a4fa4921476f08b0d"  // USD1
+  ];
+  const PCS_V2_FACTORY = "0xcA143Ce32Fe78f1f7019d7d551a6402fC5350c73";
+  const V2_FACTORY_ABI = ["function getPair(address tokenA, address tokenB) view returns (address)"];
+  const V2_PAIR_ABI = [
+    "function getReserves() view returns (uint112 reserve0, uint112 reserve1, uint32 blockTimestampLast)",
+    "function token0() view returns (address)"
+  ];
 
   const KIND_KEY = "V3_WALLET_KIND";
   const MIN_TICK = -887272;
@@ -164,6 +180,8 @@
     watch: null,
     posInvert: {},
     overviewPool: null,
+    overviewTask: null,
+    wbnbUsd: null,
     balances: {},
     positions: [],
     tab: "swap",
@@ -176,7 +194,11 @@
     rangePreset: null,
     mintPool: null,
     mintIsNewPool: false,
-    approveWait: null
+    approveWait: null,
+    reviewWait: null,
+    slipAuto: true,
+    quoting: false,
+    quoteError: null
   };
 
   const $ = (id) => document.getElementById(id);
@@ -214,9 +236,62 @@
     }[ch]));
   }
 
+  const toastSeen = new Set();
+  function toast(kind, title, hash) {
+    const stack = $("toastStack");
+    if (!stack) return;
+    const key = kind + "|" + title + "|" + (hash || "");
+    if (toastSeen.has(key)) return;
+    toastSeen.add(key);
+    setTimeout(() => toastSeen.delete(key), 15000);
+    const item = document.createElement("div");
+    item.className = "v3-toast " + kind;
+    item.setAttribute("role", kind === "error" ? "alert" : "status");
+    const icon = document.createElement("span");
+    icon.className = "v3-toast-icon";
+    icon.textContent = kind === "success" ? "✓" : (kind === "error" ? "!" : "↗");
+    const body = document.createElement("div");
+    body.className = "v3-toast-body";
+    const strong = document.createElement("strong");
+    strong.textContent = title;
+    body.appendChild(strong);
+    if (hash) {
+      const link = document.createElement("a");
+      link.href = V3_CONFIG.explorer + "/tx/" + hash;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "View on BscScan ↗";
+      body.appendChild(link);
+    }
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "v3-toast-x";
+    close.setAttribute("aria-label", "Dismiss");
+    close.textContent = "×";
+    close.onclick = () => item.remove();
+    item.appendChild(icon);
+    item.appendChild(body);
+    item.appendChild(close);
+    stack.appendChild(item);
+    while (stack.children.length > 4) stack.firstChild.remove();
+    setTimeout(() => item.remove(), kind === "error" ? 9000 : 7000);
+  }
+
+  function statusToast(text, hash) {
+    const msg = String(text || "");
+    if (/^Failed/i.test(msg)) {
+      if (!/cancelled in the wallet/i.test(msg)) toast("error", msg.replace(/^Failed:\s*/i, "Transaction failed: ").slice(0, 160));
+      return;
+    }
+    if (!hash) return;
+    if (/pending/i.test(msg)) toast("info", "Transaction submitted", hash);
+    else if (/confirmed/i.test(msg)) toast("success", msg.replace(/\.$/, "") === "Confirmed" ? "Transaction confirmed" : msg, hash);
+  }
+
   function setStatus(id, text, hash) {
     const el = $(id);
     if (!el) return;
+    statusToast(text, hash);
     el.textContent = text || "";
     if (hash) {
       el.appendChild(document.createTextNode(" "));
@@ -485,10 +560,32 @@
     return divUp(amount, factor) * factor;
   }
 
+  const SUBSCRIPT = "₀₁₂₃₄₅₆₇₈₉";
+  // Display only: 0.00000948 -> 0.0₅948 (never used for input values).
+  function compactZeros(text) {
+    const match = /^0\.(0{4,})(\d+)$/.exec(text);
+    if (!match) return text;
+    const sub = String(match[1].length).split("").map((d) => SUBSCRIPT[Number(d)]).join("");
+    return "0.0" + sub + match[2].slice(0, 4);
+  }
+
+  // Plain decimal string truncated (never rounded up) to about 8 significant digits.
+  function shortUnits(amount, decimals) {
+    const full = trimUnits(amount, decimals);
+    const dot = full.indexOf(".");
+    if (dot < 0) return full;
+    const whole = full.slice(0, dot);
+    const frac = full.slice(dot + 1);
+    const lead = whole === "0" ? (frac.match(/^0*/)[0].length) : 0;
+    const keep = whole === "0" ? lead + 8 : Math.max(2, 8 - whole.length);
+    const cut = frac.slice(0, keep).replace(/0+$/, "");
+    return cut ? whole + "." + cut : whole;
+  }
+
   function fmtAmount(amount, decimals, sig) {
     if (amount == null) return "—";
     if (amount === 0n) return "0";
-    return formatSig(amount, 10n ** BigInt(decimals), sig || 6);
+    return compactZeros(formatSig(amount, 10n ** BigInt(decimals), sig || 6));
   }
 
   function mulDiv(a, b, denominator) {
@@ -609,7 +706,7 @@
   }
 
   function readSlippageBps() {
-    const raw = String($("slippageInput").value).trim().replace(",", ".");
+    const raw = String($("slippageInput").value).trim().replace(",", ".") || String(V3_CONFIG.defaultSlippagePercent);
     if (!/^\d+(\.\d+)?$/.test(raw)) throw new Error("Enter a slippage from 0 to 5.");
     const percent = Number(raw);
     if (percent < 0 || percent > 5) throw new Error("Slippage cannot be higher than 5%.");
@@ -982,10 +1079,11 @@
     } catch (error) {
       setStatus("swapStatus", "Token list did not load. Paste a token address.");
     }
+    const usdt = state.tokens.find((token) => !token.native && token.address.toLowerCase() === REFERENCE_PAIR.tokenA.toLowerCase());
     if (!state.tokenOut) {
-      state.tokenOut = state.tokens.find((token) => !token.native) || null;
+      state.tokenOut = usdt || state.tokens.find((token) => !token.native) || null;
     }
-    if (!state.mintB) state.mintB = state.tokenOut;
+    if (!state.mintB) state.mintB = usdt || state.tokenOut;
     renderTokenButtons();
   }
 
@@ -1010,17 +1108,81 @@
     image.onerror = () => { image.src = "icons/token.svg"; };
   }
 
+  const COMMON_SYMBOLS = ["BNB", "USDT", "WBNB", "USDC", "BTCB", "ETH"];
+
+  function tokenKey(token) {
+    return token.native ? "bnb" : token.address.toLowerCase();
+  }
+
+  function pickedElsewhere(token) {
+    const other = { in: state.tokenOut, out: state.tokenIn, mintA: state.mintB, mintB: state.mintA }[state.picking];
+    return !!(other && tokenKey(other) === tokenKey(token));
+  }
+
+  function currentPick() {
+    return { in: state.tokenIn, out: state.tokenOut, mintA: state.mintA, mintB: state.mintB }[state.picking];
+  }
+
+  function tokenImage(token, size) {
+    const img = document.createElement("img");
+    img.alt = "";
+    img.width = size;
+    img.height = size;
+    img.src = token.logoURI || "icons/token.svg";
+    img.onerror = () => { img.src = "icons/token.svg"; };
+    return img;
+  }
+
   function openTokenModal(target) {
     state.picking = target;
+    state.modalBalances = {};
     $("tokenSearch").value = "";
+    renderCommonTokens();
     renderTokenChoices("");
     $("tokenModal").classList.add("open");
     setTimeout(() => $("tokenSearch").focus(), 30);
+    loadModalBalances();
+  }
+
+  function renderCommonTokens() {
+    const wrap = $("tokenCommon");
+    wrap.textContent = "";
+    COMMON_SYMBOLS.forEach((symbol) => {
+      const token = state.tokens.find((t) => t.symbol === symbol);
+      if (!token) return;
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "v3-common-chip";
+      const picked = currentPick();
+      if (picked && tokenKey(picked) === tokenKey(token)) chip.setAttribute("aria-pressed", "true");
+      chip.appendChild(tokenImage(token, 20));
+      chip.appendChild(document.createTextNode(token.symbol));
+      chip.onclick = () => chooseToken(token);
+      wrap.appendChild(chip);
+    });
+  }
+
+  async function loadModalBalances() {
+    if (!state.user || !state.rpc) return;
+    const picking = state.picking;
+    const tokens = state.tokens.slice(0, 40);
+    await Promise.all(tokens.map(async (token) => {
+      const bal = await balanceOf(token);
+      if (bal == null || state.picking !== picking) return;
+      state.modalBalances[tokenKey(token)] = bal;
+      if (bal > 0n) await tokenUsd(token).catch(() => null);
+    }));
+    if (state.picking === picking && $("tokenModal").classList.contains("open")) {
+      renderTokenChoices($("tokenSearch").value);
+    }
   }
 
   function renderTokenChoices(query) {
     const list = $("tokenList");
+    const importBox = $("tokenImport");
     list.textContent = "";
+    importBox.hidden = true;
+    importBox.textContent = "";
     const q = query.trim().toLowerCase();
     const matches = state.tokens.filter((token) => {
       if (!q) return true;
@@ -1028,19 +1190,21 @@
         || (token.name || "").toLowerCase().indexOf(q) !== -1
         || (token.address || "").toLowerCase() === q;
     });
+    const balances = state.modalBalances || {};
+    matches.sort((x, y) => {
+      const ux = valueUsd(x, balances[tokenKey(x)]) || 0;
+      const uy = valueUsd(y, balances[tokenKey(y)]) || 0;
+      return uy - ux;
+    });
     matches.forEach((token) => list.appendChild(tokenRow(token)));
-    if (typeof ethers !== "undefined" && ethers.isAddress(q)) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "wallet-btn";
-      button.textContent = "Use address " + ethers.getAddress(q);
-      button.onclick = () => usePastedAddress(ethers.getAddress(q));
-      list.appendChild(button);
+    if (typeof ethers !== "undefined" && ethers.isAddress(q) && !matches.length) {
+      previewImport(ethers.getAddress(q));
+      return;
     }
     if (!list.children.length) {
       const empty = document.createElement("p");
-      empty.className = "v3-note";
-      empty.textContent = "No token matches.";
+      empty.className = "v3-note v3-empty-note";
+      empty.textContent = "No token found. Paste a BNB Chain token address to import it.";
       list.appendChild(empty);
     }
   }
@@ -1048,64 +1212,122 @@
   function tokenRow(token) {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "wallet-btn";
-    const img = document.createElement("img");
-    img.alt = "";
-    img.width = 32;
-    img.height = 32;
-    img.src = token.logoURI || "icons/token.svg";
-    img.onerror = () => { img.src = "icons/token.svg"; };
-    const info = document.createElement("div");
-    info.className = "wallet-info";
-    const label = document.createElement("span");
-    label.textContent = token.symbol + (token.name ? " · " + token.name : "");
-    info.appendChild(img);
-    info.appendChild(label);
+    button.className = "v3-token-row";
+    button.setAttribute("role", "option");
+    const picked = currentPick();
+    const selected = !!(picked && tokenKey(picked) === tokenKey(token));
+    button.setAttribute("aria-selected", String(selected));
+    button.appendChild(tokenImage(token, 36));
+    const info = document.createElement("span");
+    info.className = "v3-token-meta";
+    const sym = document.createElement("strong");
+    sym.textContent = token.symbol;
+    if (token.imported) {
+      const tag = document.createElement("span");
+      tag.className = "v3-badge bad v3-tag";
+      tag.textContent = "Imported";
+      sym.appendChild(tag);
+    }
+    const name = document.createElement("span");
+    name.textContent = token.native ? "Native BNB" : (token.name || token.symbol);
+    info.appendChild(sym);
+    info.appendChild(name);
     button.appendChild(info);
+    const bal = (state.modalBalances || {})[tokenKey(token)];
+    if (bal != null) {
+      const right = document.createElement("span");
+      right.className = "v3-token-bal";
+      const amt = document.createElement("strong");
+      amt.textContent = fmtAmount(bal, token.decimals, 6);
+      right.appendChild(amt);
+      const usd = valueUsd(token, bal);
+      if (usd != null && bal > 0n) {
+        const u = document.createElement("span");
+        u.textContent = "≈ " + fmtUsd(usd);
+        u.title = "≈ on-chain price";
+        right.appendChild(u);
+      }
+      button.appendChild(right);
+    }
     button.onclick = () => chooseToken(token);
     return button;
   }
 
-  async function usePastedAddress(address) {
+  async function previewImport(address) {
+    const box = $("tokenImport");
+    box.hidden = false;
+    box.textContent = "Reading token details from BNB Chain…";
     if (!state.rpc) {
-      setStatus("swapStatus", "Public RPC unavailable.");
+      box.textContent = "Public RPC unavailable.";
       return;
     }
     try {
       const contract = new ethers.Contract(address, ERC20_ABI, state.rpc);
-      const [symbol, rawDecimals, name] = await Promise.all([
+      const [code, symbol, rawDecimals, name] = await withTimeout(Promise.all([
+        state.rpc.getCode(address),
         contract.symbol(),
         contract.decimals().catch(() => null),
         contract.name().catch(() => "Token")
-      ]);
+      ]), RPC_TIMEOUT_MS, "Token lookup timed out.");
+      if ($("tokenSearch").value.trim().toLowerCase() !== address.toLowerCase()) return;
+      if (!code || code === "0x") throw new Error("No contract at this address.");
       const decimals = decimalsFromChain(rawDecimals);
       if (decimals == null) {
-        setStatus("swapStatus", "This token was refused. Decimals must be a whole number from 0 to 36.");
+        box.textContent = "This token was refused. Decimals must be a whole number from 0 to 36.";
         return;
       }
       const token = {
         native: false,
+        imported: true,
         address: ethers.getAddress(address),
-        symbol: String(symbol),
-        name: String(name),
+        symbol: String(symbol).slice(0, 16),
+        name: String(name).slice(0, 48),
         decimals: decimals,
         logoURI: "icons/token.svg"
       };
-      if (!state.tokens.some((item) => !item.native && item.address.toLowerCase() === token.address.toLowerCase())) {
-        state.tokens.push(token);
-      }
-      chooseToken(token);
+      box.textContent = "";
+      box.innerHTML = '<div class="v3-import-head"><img src="icons/token.svg" alt="" width="36" height="36">'
+        + '<div><strong>' + esc(token.symbol) + '</strong><span>' + esc(token.name) + '</span></div></div>'
+        + '<a class="mono v3-small" href="' + esc(V3_CONFIG.explorer + "/token/" + token.address) + '" target="_blank" rel="noopener">'
+        + esc(token.address) + ' ↗</a>'
+        + '<div class="v3-alert bad"><strong>Unknown token.</strong> This token is not on the SoneVibe token list. '
+        + 'Anyone can create a token with any name, including fake copies of real tokens. Check the address on BscScan before you trade.</div>'
+        + '<label class="v3-check"><input type="checkbox" data-ack> I understand the risk</label>'
+        + '<button type="button" class="btn-primary-pro" data-import disabled>Import ' + esc(token.symbol) + '</button>';
+      const ack = box.querySelector("[data-ack]");
+      const button = box.querySelector("[data-import]");
+      ack.onchange = () => { button.disabled = !ack.checked; };
+      button.onclick = () => {
+        if (!state.tokens.some((item) => !item.native && item.address.toLowerCase() === token.address.toLowerCase())) {
+          state.tokens.push(token);
+        }
+        chooseToken(token);
+      };
     } catch (error) {
-      setStatus("swapStatus", "That address did not return token details.");
+      if ($("tokenSearch").value.trim().toLowerCase() !== address.toLowerCase()) return;
+      box.textContent = "That address did not return token details.";
     }
   }
 
   function chooseToken(token) {
-    if (state.picking === "in") state.tokenIn = token;
-    if (state.picking === "out") state.tokenOut = token;
+    // Picking the token already on the other side flips the pair, like other DEXes.
+    const flip = pickedElsewhere(token);
+    if (state.picking === "in") {
+      if (flip) state.tokenOut = state.tokenIn;
+      state.tokenIn = token;
+    }
+    if (state.picking === "out") {
+      if (flip) state.tokenIn = state.tokenOut;
+      state.tokenOut = token;
+    }
     if (state.picking === "mintA" || state.picking === "mintB") {
-      if (state.picking === "mintA") state.mintA = token;
-      else state.mintB = token;
+      if (state.picking === "mintA") {
+        if (flip) state.mintB = state.mintA;
+        state.mintA = token;
+      } else {
+        if (flip) state.mintA = state.mintB;
+        state.mintB = token;
+      }
       $("mintAmountA").value = "";
       $("mintAmountB").value = "";
     }
@@ -1174,7 +1396,8 @@
       el.textContent = "—";
       return;
     }
-    el.textContent = trimUnits(amount, token.decimals);
+    el.textContent = fmtAmount(amount, token.decimals, 6);
+    el.title = trimUnits(amount, token.decimals) + " " + token.symbol;
   }
 
   async function refreshBalances() {
@@ -1438,6 +1661,250 @@
     el.appendChild(link);
   }
 
+  // Pool TVL = the pool contract's own token balances (token0/token1 balanceOf), read live from the chain.
+  const tvlCache = new Map();
+
+  function tvlSymbol(meta) {
+    return meta.native ? "WBNB" : meta.symbol;
+  }
+
+  // ---------------------------------------------------------------------------
+  // USD prices: read from the chain only. Stablecoins (by known address) ≈ $1,
+  // WBNB from the SoneVibe V3 USDT/WBNB pool (PancakeSwap V2 reserves as fallback),
+  // other tokens through the most liquid enabled V3 pool against WBNB or USDT.
+  // ---------------------------------------------------------------------------
+  const priceCache = new Map();
+
+  function isStableToken(meta) {
+    const addr = meta && routeAddress(meta);
+    return !!addr && STABLE_ADDRESSES.includes(addr.toLowerCase());
+  }
+
+  function isWbnbToken(meta) {
+    const addr = meta && routeAddress(meta);
+    return !!addr && isSet(V3_CONFIG.WETH9) && addr.toLowerCase() === V3_CONFIG.WETH9.toLowerCase();
+  }
+
+  // Synchronous lookup: only what has already been read from the chain.
+  function usdPerToken(meta) {
+    if (!meta) return null;
+    if (isStableToken(meta)) return 1;
+    if (isWbnbToken(meta)) return state.wbnbUsd;
+    const addr = routeAddress(meta);
+    const hit = addr && priceCache.get(addr.toLowerCase());
+    return hit && Date.now() - hit.at < USD_CACHE_MS ? hit.price : null;
+  }
+
+  async function v2WbnbUsd() {
+    const v2 = new ethers.Contract(PCS_V2_FACTORY, V2_FACTORY_ABI, state.rpc);
+    const pairAddr = await withTimeout(v2.getPair(REFERENCE_PAIR.tokenA, REFERENCE_PAIR.tokenB), RPC_TIMEOUT_MS, "Price lookup timed out.");
+    if (!isSet(pairAddr)) return null;
+    const pair = new ethers.Contract(pairAddr, V2_PAIR_ABI, state.rpc);
+    const [reserves, token0] = await withTimeout(Promise.all([pair.getReserves(), pair.token0()]), RPC_TIMEOUT_MS, "Price lookup timed out.");
+    const r0 = BigInt(reserves[0]);
+    const r1 = BigInt(reserves[1]);
+    if (r0 === 0n || r1 === 0n) return null;
+    // USDT and WBNB both use 18 decimals on BNB Chain.
+    const usdtIs0 = token0.toLowerCase() === REFERENCE_PAIR.tokenA.toLowerCase();
+    const value = usdtIs0 ? Number(r0) / Number(r1) : Number(r1) / Number(r0);
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
+
+  async function wbnbUsdPrice() {
+    if (state.overviewTask) await state.overviewTask.catch(() => {});
+    return state.wbnbUsd;
+  }
+
+  async function tokenUsd(meta) {
+    if (!meta) return null;
+    if (isStableToken(meta)) return 1;
+    if (isWbnbToken(meta)) return wbnbUsdPrice();
+    const addr = routeAddress(meta);
+    if (!addr || !state.rpc || !contractsReady()) return null;
+    const key = addr.toLowerCase();
+    const hit = priceCache.get(key);
+    if (hit && Date.now() - hit.at < USD_CACHE_MS) return hit.price;
+    if (hit && hit.task) return hit.task;
+    const task = (async () => {
+      const wbnbUsd = await wbnbUsdPrice();
+      const bases = [{ address: REFERENCE_PAIR.tokenA, usd: 1, decimals: 18 }];
+      if (wbnbUsd) bases.push({ address: V3_CONFIG.WETH9, usd: wbnbUsd, decimals: 18 });
+      let best = null;
+      for (const base of bases) {
+        if (addr.toLowerCase() === base.address.toLowerCase()) continue;
+        for (const tier of state.fees) {
+          const pool = await poolAt(addr, base.address, tier.fee).catch(() => null);
+          if (!pool || pool.sqrtPrice === 0n || pool.liquidity === 0n) continue;
+          if (best && pool.liquidity <= best.pool.liquidity) continue;
+          best = { pool, base };
+        }
+      }
+      if (!best) return null;
+      const tokenIs0 = addr.toLowerCase() < best.base.address.toLowerCase();
+      const d0 = tokenIs0 ? meta.decimals : best.base.decimals;
+      const d1 = tokenIs0 ? best.base.decimals : meta.decimals;
+      // priceFloat(..., false) = token1 per token0.
+      const raw = priceFloat(best.pool.sqrtPrice, d0, d1, false);
+      const basePerToken = tokenIs0 ? raw : 1 / raw;
+      const value = basePerToken * best.base.usd;
+      return Number.isFinite(value) && value > 0 ? value : null;
+    })();
+    priceCache.set(key, { at: 0, price: null, task });
+    try {
+      const price = await task;
+      priceCache.set(key, { at: Date.now(), price });
+      return price;
+    } catch (error) {
+      priceCache.delete(key);
+      return null;
+    }
+  }
+
+  function toFloat(amount, decimals) {
+    return Number(ethers.formatUnits(amount, decimals));
+  }
+
+  function fmtUsd(value) {
+    if (value == null || !Number.isFinite(value)) return "";
+    if (value === 0) return "$0.00";
+    if (value < 0.01) return "<$0.01";
+    if (value >= 1e6) return "$" + value.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 2 });
+    return "$" + value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  // Sync USD value from cached on-chain prices; null when unknown.
+  function valueUsd(meta, amount) {
+    if (!meta || amount == null) return null;
+    if (amount === 0n) return 0;
+    const price = usdPerToken(meta);
+    if (price == null) return null;
+    const value = toFloat(amount, meta.decimals) * price;
+    return Number.isFinite(value) ? value : null;
+  }
+
+  function pairUsd(m0, a0, m1, a1) {
+    const v0 = valueUsd(m0, a0);
+    const v1 = valueUsd(m1, a1);
+    return v0 == null || v1 == null ? null : v0 + v1;
+  }
+
+  function usdSuffix(value) {
+    return value == null ? "" : " (≈ " + fmtUsd(value) + ")";
+  }
+
+  // Writes "≈ $X" into `el`, or clears it when no on-chain price exists.
+  async function setUsd(el, meta, amount) {
+    if (!el) return null;
+    const token = String(Date.now() + Math.random());
+    el.dataset.usdSeq = token;
+    if (!meta || amount == null || amount === 0n) {
+      el.textContent = "";
+      return null;
+    }
+    let price = usdPerToken(meta);
+    if (price == null) price = await tokenUsd(meta).catch(() => null);
+    if (el.dataset.usdSeq !== token) return null;
+    if (price == null) {
+      el.textContent = "";
+      return null;
+    }
+    const value = toFloat(amount, meta.decimals) * price;
+    el.textContent = "≈ " + fmtUsd(value);
+    el.title = "≈ on-chain price: 1 " + meta.symbol + " ≈ " + fmtUsd(price);
+    return value;
+  }
+
+  async function primePrices(metas) {
+    const seen = new Set();
+    await Promise.all(metas.filter(Boolean).map((meta) => {
+      const addr = routeAddress(meta);
+      if (!addr || seen.has(addr.toLowerCase())) return null;
+      seen.add(addr.toLowerCase());
+      return tokenUsd(meta).catch(() => null);
+    }));
+  }
+
+  async function tvlUsd(pair, amount0, amount1, sqrtPrice) {
+    let [p0, p1] = await Promise.all([tokenUsd(pair.meta0).catch(() => null), tokenUsd(pair.meta1).catch(() => null)]);
+    const spot = sqrtPrice && sqrtPrice > 0n ? priceFloat(sqrtPrice, pair.meta0.decimals, pair.meta1.decimals, false) : null;
+    if (p0 == null && p1 != null && spot) p0 = spot * p1;
+    if (p1 == null && p0 != null && spot) p1 = p0 / spot;
+    if (p0 == null || p1 == null) return null;
+    const value = toFloat(amount0, pair.meta0.decimals) * p0 + toFloat(amount1, pair.meta1.decimals) * p1;
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  }
+
+  async function readPoolTvl(pool, tokenA, tokenB) {
+    const pair = alignedPair(tokenA, tokenB);
+    if (!pair || !pool || !state.rpc) return null;
+    const key = pool.address.toLowerCase();
+    const hit = tvlCache.get(key);
+    let bal = hit && Date.now() - hit.at < TVL_CACHE_MS ? hit.bal : null;
+    if (!bal) {
+      const c0 = new ethers.Contract(pair.token0, ERC20_ABI, state.rpc);
+      const c1 = new ethers.Contract(pair.token1, ERC20_ABI, state.rpc);
+      const [b0, b1] = await withTimeout(
+        Promise.all([c0.balanceOf(pool.address), c1.balanceOf(pool.address)]),
+        RPC_TIMEOUT_MS,
+        "Pool TVL lookup timed out."
+      );
+      bal = { b0: BigInt(b0), b1: BigInt(b1) };
+      tvlCache.set(key, { at: Date.now(), bal });
+    }
+    return { pair, amount0: bal.b0, amount1: bal.b1, usd: await tvlUsd(pair, bal.b0, bal.b1, pool.sqrtPrice) };
+  }
+
+  function tvlText(tvl) {
+    let text = fmtAmount(tvl.amount0, tvl.pair.meta0.decimals, 5) + " " + tvlSymbol(tvl.pair.meta0)
+      + " + " + fmtAmount(tvl.amount1, tvl.pair.meta1.decimals, 5) + " " + tvlSymbol(tvl.pair.meta1);
+    if (tvl.usd != null) {
+      text += " (≈ " + fmtUsd(tvl.usd) + " USD, on-chain balances)";
+    }
+    return text;
+  }
+
+  // Fills `el` with the pool TVL; hides it when the value cannot be read.
+  async function fillTvl(el, row, pool, tokenA, tokenB) {
+    const token = String(Date.now() + Math.random());
+    el.dataset.tvlSeq = token;
+    if (!pool) {
+      row.hidden = true;
+      return;
+    }
+    try {
+      const tvl = await readPoolTvl(pool, tokenA, tokenB);
+      if (el.dataset.tvlSeq !== token) return;
+      if (!tvl) {
+        row.hidden = true;
+        return;
+      }
+      el.textContent = tvlText(tvl);
+      el.title = "Token balances held by pool " + pool.address + ". USD value is approximate.";
+      row.hidden = false;
+    } catch (error) {
+      if (el.dataset.tvlSeq === token) row.hidden = true;
+    }
+  }
+
+  async function refreshSwapTvl(pool) {
+    const el = $("tvlDisplay");
+    const row = $("tvlRow");
+    if (!state.tokenIn || !state.tokenOut || isWrap() || sameToken(state.tokenIn, state.tokenOut)) {
+      fillTvl(el, row, null);
+      return;
+    }
+    let target = pool;
+    if (!target && contractsReady() && state.rpc && state.fee != null) {
+      try {
+        target = await poolAt(routeAddress(state.tokenIn), routeAddress(state.tokenOut), state.fee);
+      } catch (error) {
+        target = null;
+      }
+      if (target && target.sqrtPrice === 0n) target = null;
+    }
+    fillTvl(el, row, target, state.tokenIn, state.tokenOut);
+  }
+
   let quoteTimer = 0;
   function scheduleQuote() {
     clearTimeout(quoteTimer);
@@ -1450,16 +1917,46 @@
     state.swapPool = null;
     state.impactPpm = null;
     state.needsApproval = false;
+    state.quoteError = null;
     $("amountOut").value = "";
     $("minReceivedDisplay").textContent = "—";
+    setUsd($("usdOut"), null, null);
+    $("usdImpact").textContent = "";
     renderRate();
     renderImpact();
     renderRoute(null);
   }
 
+  function setAmountOut(amount) {
+    const el = $("amountOut");
+    const full = amount === 0n ? "0" : trimUnits(amount, state.tokenOut.decimals);
+    el.value = amount === 0n ? "0" : shortUnits(amount, state.tokenOut.decimals);
+    el.dataset.full = full;
+    el.title = full + " " + state.tokenOut.symbol;
+  }
+
+  async function renderSwapUsd(amountIn, amountOut) {
+    const [vin, vout] = await Promise.all([
+      setUsd($("usdIn"), state.tokenIn, amountIn),
+      setUsd($("usdOut"), state.tokenOut, amountOut)
+    ]);
+    const el = $("usdImpact");
+    el.textContent = "";
+    el.className = "";
+    if (vin && vout != null && amountOut > 0n) {
+      const delta = (vout - vin) / vin * 100;
+      if (Number.isFinite(delta) && Math.abs(delta) >= 0.01) {
+        el.textContent = "(" + (delta > 0 ? "+" : "") + delta.toFixed(2) + "%)";
+        el.className = delta <= -10 ? "v3-impact-bad" : (delta <= -3 ? "v3-impact-warn" : "v3-muted");
+        el.title = "USD value received vs paid, from on-chain prices";
+      }
+    }
+  }
+
   async function runQuote() {
     const seq = ++state.quoteSeq;
     resetQuoteView();
+    state.quoting = false;
     if (!contractsReady() || !state.rpc || !state.tokenIn || !state.tokenOut || state.fee == null) {
       renderFees();
       syncButtons();
@@ -1472,6 +1969,7 @@
       return;
     }
     const amountIn = parseAmount($("amountIn").value, state.tokenIn.decimals);
+    setUsd($("usdIn"), state.tokenIn, amountIn);
     if (amountIn == null) {
       setStatus("swapStatus", "Enter a valid amount.");
       syncButtons();
@@ -1479,10 +1977,13 @@
     }
     if (amountIn === 0n) {
       setStatus("swapStatus", "");
+      refreshSwapTvl(null);
       renderFees();
       syncButtons();
       return;
     }
+    state.quoting = true;
+    syncButtons();
     try {
       const inAddr = routeAddress(state.tokenIn);
       const outAddr = routeAddress(state.tokenOut);
@@ -1500,14 +2001,17 @@
         state.impactPpm = priceImpactPpm(inAddr, outAddr, amountIn, quote);
       }
       state.quotedOut = amountOut;
-      state.lastQuote = { amountIn, amountOut, tokenIn: state.tokenIn, tokenOut: state.tokenOut };
-      $("amountOut").value = amountOut === 0n ? "0" : trimUnits(amountOut, state.tokenOut.decimals);
+      state.quoting = false;
+      state.lastQuote = { amountIn, amountOut, tokenIn: state.tokenIn, tokenOut: state.tokenOut, quote };
+      renderSwapUsd(amountIn, amountOut);
+      setAmountOut(amountOut);
       const bps = readSlippageBps();
       const minimum = isWrap() ? amountOut : applySlippage(amountOut, bps);
-      $("minReceivedDisplay").textContent = trimUnits(minimum, state.tokenOut.decimals) + " " + state.tokenOut.symbol;
+      $("minReceivedDisplay").textContent = shortUnits(minimum, state.tokenOut.decimals) + " " + state.tokenOut.symbol;
       renderRate();
       renderImpact();
       renderRoute(quote);
+      refreshSwapTvl(quote.pool);
       renderFees();
       state.needsApproval = false;
       if (state.user && !isWrap() && !state.tokenIn.native && amountOut > 0n) {
@@ -1523,25 +2027,85 @@
       setStatus("swapStatus", amountOut === 0n ? "The quote is zero." : "");
     } catch (error) {
       if (seq !== state.quoteSeq) return;
+      state.quoting = false;
+      state.quoteError = explain(error);
       $("amountOut").value = "";
+      fillTvl($("tvlDisplay"), $("tvlRow"), null);
       renderFees();
       setStatus("swapStatus", explain(error));
     }
     syncButtons();
   }
 
+  // Updates every slippage display and returns the active value, e.g. "0.5%".
   function slippageLabel() {
     const msg = $("slippageMsg");
+    let text = String(V3_CONFIG.defaultSlippagePercent) + "%";
+    try {
+      const bps = readSlippageBps();
+      text = (Number(bps) / 100) + "%";
+      const pill = (state.slipAuto ? "Auto · " : "") + text + " slippage";
+      $("slippageDisplay").textContent = state.slipAuto ? "Auto (" + text + ")" : text;
+      $("slippageSmall").textContent = pill;
+      $("mintSlipPill").textContent = pill;
+      $("slipDetail").textContent = text;
+      msg.className = "v3-note";
+      if (bps < 5n) {
+        msg.className = "v3-note v3-warn";
+        msg.textContent = "Very low slippage. Your transaction may fail.";
+      } else if (bps > 100n) {
+        msg.className = "v3-note v3-warn";
+        msg.textContent = "High slippage. Your trade may be front-run and filled at a worse price.";
+      } else {
+        msg.textContent = "";
+      }
+    } catch (error) {
+      msg.className = "v3-note v3-bad";
+      msg.textContent = error.message;
+    }
+    document.querySelectorAll("[data-slip]").forEach((button) => {
+      const v = button.getAttribute("data-slip");
+      const on = v === "auto" ? !!state.slipAuto : (!state.slipAuto && Number(v) === Number($("slippageInput").value));
+      button.setAttribute("aria-pressed", String(on));
+    });
+    return text;
+  }
+
+  function openSettings() {
+    $("settingsModal").classList.add("open");
+  }
+
+  function closeSettings() {
+    $("settingsModal").classList.remove("open");
     try {
       readSlippageBps();
-      const raw = String($("slippageInput").value).trim() || String(V3_CONFIG.defaultSlippagePercent);
-      $("slippageDisplay").textContent = raw + "%";
-      $("slippageSmall").textContent = raw + "% slippage";
-      $("slipDetail").textContent = raw + "%";
-      if (msg) msg.textContent = "";
     } catch (error) {
-      if (msg) msg.textContent = error.message;
+      state.slipAuto = true;
+      $("slippageInput").value = String(V3_CONFIG.defaultSlippagePercent);
     }
+    slippageLabel();
+    scheduleQuote();
+    scheduleMintPreview();
+  }
+
+  function swapButtonState() {
+    if (!state.tokenIn || !state.tokenOut) return { label: "Select a token", enabled: false };
+    if (sameToken(state.tokenIn, state.tokenOut)) return { label: "Select two different tokens", enabled: false };
+    const amountIn = parseAmount($("amountIn").value, state.tokenIn.decimals);
+    if (amountIn == null) return { label: "Enter a valid amount", enabled: false };
+    if (amountIn === 0n) return { label: "Enter an amount", enabled: false };
+    if (state.balances.in != null && amountIn > state.balances.in) {
+      return { label: "Insufficient " + state.tokenIn.symbol + " balance", enabled: false };
+    }
+    if (state.fee == null && !isWrap()) return { label: "No enabled fee tier", enabled: false };
+    if (state.quoting) return { label: "Fetching best price…", enabled: false };
+    if (state.quoteError) return { label: "No route for this pair", enabled: false };
+    if (state.quotedOut == null) return { label: "Fetching best price…", enabled: false };
+    if (state.quotedOut === 0n) return { label: "Insufficient liquidity", enabled: false };
+    if (isWrap()) return { label: state.tokenIn.native ? "Wrap BNB" : "Unwrap WBNB", enabled: true };
+    if (state.needsApproval) return { label: "Approve " + state.tokenIn.symbol + " (exact) & swap", enabled: true };
+    if (state.impactPpm != null && state.impactPpm >= IMPACT_DANGER_PPM) return { label: "Swap anyway", enabled: true };
+    return { label: "Swap", enabled: true };
   }
 
   function syncButtons() {
@@ -1569,13 +2133,86 @@
       mintBtn.textContent = "Switch to BNB Chain";
       return;
     }
-    swapBtn.disabled = state.busy || state.quotedOut == null || state.quotedOut === 0n || state.fee == null;
-    if (isWrap()) swapBtn.textContent = state.tokenIn.native ? "Wrap BNB" : "Unwrap WBNB";
-    else if (state.needsApproval) swapBtn.textContent = "Approve exact amount";
-    else if (state.impactPpm != null && state.impactPpm >= IMPACT_DANGER_PPM) swapBtn.textContent = "Swap anyway";
-    else swapBtn.textContent = "Swap";
+    const swap = swapButtonState();
+    swapBtn.disabled = state.busy || !swap.enabled;
+    swapBtn.textContent = state.busy ? "Waiting for wallet…" : swap.label;
     mintBtn.disabled = state.busy || state.mintFee == null;
     mintBtn.textContent = state.mintIsNewPool ? "Create pool & add liquidity" : "Add liquidity";
+  }
+
+  function closeReview(accepted) {
+    $("reviewModal").classList.remove("open");
+    if (state.reviewWait) {
+      const resolve = state.reviewWait;
+      state.reviewWait = null;
+      resolve(accepted);
+    }
+  }
+
+  // Shows every number the swap will use. Resolves true only on "Confirm".
+  function askReview(info) {
+    const tIn = state.tokenIn;
+    const tOut = state.tokenOut;
+    const danger = state.impactPpm != null && state.impactPpm >= IMPACT_DANGER_PPM;
+    $("revInAmt").textContent = fmtAmount(info.amountIn, tIn.decimals, 8);
+    $("revInSym").textContent = " " + tIn.symbol;
+    $("revOutAmt").textContent = fmtAmount(info.amountOut, tOut.decimals, 8);
+    $("revOutSym").textContent = " " + tOut.symbol;
+    setUsd($("revInUsd"), tIn, info.amountIn);
+    setUsd($("revOutUsd"), tOut, info.amountOut);
+    $("revRate").textContent = $("rateDisplay").textContent.replace(" ⇄", "");
+    const impact = $("revImpact");
+    impact.textContent = formatPpm(state.impactPpm);
+    impact.className = $("impactDisplay").className;
+    $("revMin").textContent = shortUnits(info.minimum, tOut.decimals) + " " + tOut.symbol + usdSuffix(valueUsd(tOut, info.minimum));
+    $("revFee").textContent = feeLabel(state.fee) + " pool fee (paid in " + tIn.symbol + ")";
+    $("revRoute").textContent = "";
+    $("routeDisplay").childNodes.forEach((node) => $("revRoute").appendChild(node.cloneNode(true)));
+    $("revSlip").textContent = slippageLabel() + " · 20 minutes";
+    $("revGas").textContent = info.needsApproval ? "Shown in your wallet (approval first)" : "Estimating…";
+    const warn = $("revWarn");
+    warn.hidden = !danger;
+    warn.textContent = danger
+      ? "Price impact is " + formatPpm(state.impactPpm) + ". This pool has little liquidity for this size. You will receive much less than the pool price."
+      : "";
+    $("revAckRow").hidden = !danger;
+    $("revAck").checked = false;
+    const note = $("revApproveNote");
+    note.hidden = !info.needsApproval;
+    note.textContent = info.needsApproval
+      ? "Step 1: approve exactly " + trimUnits(info.amountIn, tIn.decimals) + " " + tIn.symbol + " for the SoneVibe V3 router (not unlimited). Step 2: swap."
+      : "";
+    const confirm = $("reviewConfirm");
+    confirm.textContent = info.needsApproval ? "Approve & swap" : (danger ? "Swap anyway" : "Confirm swap");
+    confirm.classList.toggle("is-danger", danger);
+    confirm.disabled = danger;
+    $("revAck").onchange = () => { confirm.disabled = danger && !$("revAck").checked; };
+    $("reviewModal").classList.add("open");
+    if (!info.needsApproval && info.estimate) {
+      const seq = String(Date.now());
+      $("revGas").dataset.seq = seq;
+      info.estimate().then((text) => {
+        if ($("revGas").dataset.seq === seq) $("revGas").textContent = text;
+      });
+    }
+    return new Promise((resolve) => { state.reviewWait = resolve; });
+  }
+
+  async function estimateNetworkFee(send) {
+    try {
+      const [gas, feeData] = await withTimeout(
+        Promise.all([send(), state.rpc.getFeeData()]),
+        RPC_TIMEOUT_MS,
+        "Gas estimate timed out."
+      );
+      const price = feeData.gasPrice || feeData.maxFeePerGas;
+      if (!price) return "Shown in your wallet";
+      const wei = BigInt(gas) * BigInt(price);
+      const usd = valueUsd(NATIVE, wei);
+      return "≈ " + fmtAmount(wei, 18, 4) + " BNB" + usdSuffix(usd);
+    } catch (error) {
+      return "Shown in your wallet";
+    }
   }
 
   async function askApproval(symbol, amountText, spender, extra) {
@@ -1666,22 +2303,59 @@
       if (fresh === 0n) throw new Error("The quote is zero.");
       if (state.quotedOut != null && fresh < applySlippage(state.quotedOut, bps)) {
         state.quotedOut = fresh;
-        $("amountOut").value = trimUnits(fresh, state.tokenOut.decimals);
-        $("minReceivedDisplay").textContent = trimUnits(applySlippage(fresh, bps), state.tokenOut.decimals) + " " + state.tokenOut.symbol;
+        setAmountOut(fresh);
+        $("minReceivedDisplay").textContent = shortUnits(applySlippage(fresh, bps), state.tokenOut.decimals) + " " + state.tokenOut.symbol;
         setStatus("swapStatus", "The price moved. Review the new minimum, then submit again.");
         return;
       }
       state.quotedOut = fresh;
       const minimum = applySlippage(fresh, bps);
-      $("minReceivedDisplay").textContent = trimUnits(minimum, state.tokenOut.decimals) + " " + state.tokenOut.symbol;
-      if (state.impactPpm != null && state.impactPpm >= IMPACT_DANGER_PPM) {
-        const proceed = window.confirm(
-          "Price impact is " + formatPpm(state.impactPpm) + ". You will receive much less than the pool price. Continue anyway?"
-        );
-        if (!proceed) {
-          setStatus("swapStatus", "Swap cancelled because of high price impact.");
-          return;
-        }
+      $("minReceivedDisplay").textContent = shortUnits(minimum, state.tokenOut.decimals) + " " + state.tokenOut.symbol;
+      const router = new ethers.Contract(V3_CONFIG.SwapRouter, ROUTER_ABI, state.signer);
+      const nativeIn = !!state.tokenIn.native;
+      const nativeOut = !!state.tokenOut.native;
+      const value = nativeIn ? amountIn : 0n;
+      // Official SwapRouter only has multicall(bytes[]). The deadline stays inside exactInputSingle.
+      // Native output is delivered to the router, then unwrapped to the user.
+      // Native input sends msg.value. refundETH returns any BNB the swap does not spend.
+      const buildCalls = (dl) => {
+        const list = [
+          router.interface.encodeFunctionData("exactInputSingle", [[
+            inAddr,
+            nativeOut ? V3_CONFIG.WETH9 : outAddr,
+            state.fee,
+            nativeOut ? V3_CONFIG.SwapRouter : state.user,
+            dl,
+            amountIn,
+            minimum,
+            0
+          ]])
+        ];
+        if (nativeOut) list.push(router.interface.encodeFunctionData("unwrapWETH9", [minimum, state.user]));
+        if (value > 0n) list.push(router.interface.encodeFunctionData("refundETH", []));
+        return list;
+      };
+      let needsApproval = false;
+      if (!nativeIn) {
+        const reader = new ethers.Contract(state.tokenIn.address, ERC20_ABI, state.rpc);
+        const current = await withTimeout(reader.allowance(state.user, V3_CONFIG.SwapRouter), RPC_TIMEOUT_MS, "Allowance check timed out.");
+        needsApproval = current < amountIn;
+      }
+      const reviewCalls = buildCalls(deadline());
+      const reviewed = await askReview({
+        amountIn,
+        amountOut: fresh,
+        minimum,
+        needsApproval,
+        estimate: () => estimateNetworkFee(() => (
+          reviewCalls.length === 1
+            ? router.exactInputSingle.estimateGas([inAddr, outAddr, state.fee, state.user, deadline(), amountIn, minimum, 0])
+            : router.multicall.estimateGas(reviewCalls, { value })
+        ))
+      });
+      if (!reviewed) {
+        setStatus("swapStatus", "Swap cancelled.");
+        return;
       }
       const allowed = await ensureAllowance(state.tokenIn, amountIn, V3_CONFIG.SwapRouter, "swapStatus");
       if (!allowed) {
@@ -1692,33 +2366,13 @@
       const latest = await quoteExact(inAddr, outAddr, amountIn, state.fee);
       if (latest < minimum) {
         state.quotedOut = latest;
-        $("amountOut").value = trimUnits(latest, state.tokenOut.decimals);
-        $("minReceivedDisplay").textContent = trimUnits(applySlippage(latest, bps), state.tokenOut.decimals) + " " + state.tokenOut.symbol;
+        setAmountOut(latest);
+        $("minReceivedDisplay").textContent = shortUnits(applySlippage(latest, bps), state.tokenOut.decimals) + " " + state.tokenOut.symbol;
         setStatus("swapStatus", "The price moved. Review the new minimum, then submit again.");
         return;
       }
-      const router = new ethers.Contract(V3_CONFIG.SwapRouter, ROUTER_ABI, state.signer);
       const dl = deadline();
-      const nativeIn = !!state.tokenIn.native;
-      const nativeOut = !!state.tokenOut.native;
-      const value = nativeIn ? amountIn : 0n;
-      // Official SwapRouter only has multicall(bytes[]). The deadline stays inside exactInputSingle.
-      // Native output is delivered to the router, then unwrapped to the user.
-      // Native input sends msg.value. refundETH returns any BNB the swap does not spend.
-      const calls = [
-        router.interface.encodeFunctionData("exactInputSingle", [[
-          inAddr,
-          nativeOut ? V3_CONFIG.WETH9 : outAddr,
-          state.fee,
-          nativeOut ? V3_CONFIG.SwapRouter : state.user,
-          dl,
-          amountIn,
-          minimum,
-          0
-        ]])
-      ];
-      if (nativeOut) calls.push(router.interface.encodeFunctionData("unwrapWETH9", [minimum, state.user]));
-      if (value > 0n) calls.push(router.interface.encodeFunctionData("refundETH", []));
+      const calls = buildCalls(dl);
       setStatus("swapStatus", "Waiting for signature…");
       const tx = calls.length === 1
         ? await router.exactInputSingle([
@@ -2068,6 +2722,35 @@
   // Keeps the two deposit inputs linked to the price and range. The edited side stays fixed;
   // the other side is rounded up so the edited side limits the liquidity.
   function relinkAmounts() {
+    relinkAmountsInner();
+    renderMintUsd();
+  }
+
+  async function renderMintUsd() {
+    const read = (side, token) => (token ? parseAmount($("mintAmount" + side).value, token.decimals) : null);
+    const amountA = read("A", state.mintA);
+    const amountB = read("B", state.mintB);
+    const seq = state.mintUsdSeq = (state.mintUsdSeq || 0) + 1;
+    const [va, vb] = await Promise.all([
+      setUsd($("usdMintA"), state.mintA, amountA),
+      setUsd($("usdMintB"), state.mintB, amountB)
+    ]);
+    if (seq !== state.mintUsdSeq) return;
+    const total = $("mintUsdTotal");
+    const hasA = amountA != null && amountA > 0n;
+    const hasB = amountB != null && amountB > 0n;
+    if (!hasA && !hasB) {
+      total.textContent = "—";
+      return;
+    }
+    if ((hasA && va == null) || (hasB && vb == null)) {
+      total.textContent = "No on-chain USD price";
+      return;
+    }
+    total.textContent = "≈ " + fmtUsd((va || 0) + (vb || 0));
+  }
+
+  function relinkAmountsInner() {
     const pair = mintPair();
     const note = $("mintSideNote");
     const sqrt = pair ? mintSqrtPrice(pair) : null;
@@ -2183,6 +2866,14 @@
       link.rel = "noopener";
       link.textContent = feeLabel(state.mintFee) + " pool on BscScan";
       el.appendChild(link);
+      const row = document.createElement("div");
+      row.className = "v3-tvl";
+      row.hidden = true;
+      row.appendChild(document.createTextNode("Pool TVL: "));
+      const value = document.createElement("span");
+      row.appendChild(value);
+      el.appendChild(row);
+      fillTvl(value, row, state.mintPool, state.mintA, state.mintB);
       return;
     }
     el.textContent = "No " + feeLabel(state.mintFee) + " pool exists yet for " + pair.meta0.symbol + " / " + pair.meta1.symbol
@@ -2447,6 +3138,40 @@
     return meta;
   }
 
+  function emptyPositions(title, text, cta) {
+    const list = $("positionList");
+    list.textContent = "";
+    const box = document.createElement("div");
+    box.className = "glass-panel v3-empty";
+    box.innerHTML = '<div class="v3-empty-icon" aria-hidden="true">◎</div><h3></h3><p class="v3-note"></p>';
+    box.querySelector("h3").textContent = title;
+    box.querySelector("p").textContent = text;
+    if (cta) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn-primary";
+      button.textContent = cta.label;
+      button.onclick = cta.run;
+      box.appendChild(button);
+    }
+    list.appendChild(box);
+  }
+
+  function skeletonPositions() {
+    const list = $("positionList");
+    list.textContent = "";
+    for (let i = 0; i < 2; i++) {
+      const card = document.createElement("div");
+      card.className = "glass-panel v3-pcard";
+      card.setAttribute("aria-hidden", "true");
+      card.innerHTML = '<span class="v3-skel" style="width:40%;height:20px"></span>'
+        + '<span class="v3-skel" style="width:100%;height:10px"></span>'
+        + '<span class="v3-skel" style="width:100%;height:56px"></span>'
+        + '<span class="v3-skel" style="width:70%;height:14px"></span>';
+      list.appendChild(card);
+    }
+  }
+
   async function loadPositions() {
     const list = $("positionList");
     const seq = state.posSeq = (state.posSeq || 0) + 1;
@@ -2457,23 +3182,27 @@
     }
     const owner = state.watch || state.user;
     if (!owner) {
-      list.textContent = "Not connected. Connect a wallet, or view any address read-only above.";
+      emptyPositions("Your positions will appear here", "Connect a wallet to see your SoneVibe V3 liquidity, or paste any address above for a read-only view.",
+        { label: "Connect wallet", run: openWallet });
       return;
     }
     if (!state.rpc) {
       list.textContent = "Public RPC unavailable.";
       return;
     }
-    list.textContent = "Reading positions from BNB Chain…";
+    skeletonPositions();
     try {
       const npm = new ethers.Contract(V3_CONFIG.NonfungiblePositionManager, NPM_ABI, state.rpc);
       const total = BigInt(await withTimeout(npm.balanceOf(owner), RPC_TIMEOUT_MS, "Timed out reading positions."));
       if (seq !== state.posSeq) return;
       if (total === 0n) {
         state.positions = [];
-        list.textContent = state.watch && !sameAddress(state.watch, state.user)
-          ? "No SoneVibe V3 positions for this address."
-          : "No liquidity positions in this wallet.";
+        const watching = state.watch && !sameAddress(state.watch, state.user);
+        emptyPositions(
+          watching ? "No positions for this address" : "No liquidity positions yet",
+          watching ? "This address holds no SoneVibe V3 position NFTs." : "Add liquidity to a SoneVibe V3 pool to earn a share of trading fees (variable, not guaranteed).",
+          { label: "+ New position", run: () => showTab("mint") }
+        );
         return;
       }
       const cap = total > 50n ? 50n : total;
@@ -2485,6 +3214,8 @@
       const rows = await Promise.all(ids.map((id) => (
         readPosition(npm, id, owner).catch((error) => ({ tokenId: BigInt(id), refused: explain(error) }))
       )));
+      if (seq !== state.posSeq) return;
+      await primePrices(rows.filter((r) => !r.refused).flatMap((r) => [r.meta0, r.meta1]));
       if (seq !== state.posSeq) return;
       state.positions = rows;
       state.positionsOwner = owner;
@@ -2550,6 +3281,27 @@
       note.textContent = "Showing the first 50 positions for this address.";
       list.appendChild(note);
     }
+    let liq = 0;
+    let fees = 0;
+    let liqOk = true;
+    let feesOk = true;
+    const live = state.positions.filter((p) => !p.refused);
+    live.forEach((p) => {
+      const v = p.amounts ? pairUsd(p.meta0, p.amounts[0], p.meta1, p.amounts[1]) : null;
+      const f = p.fees ? pairUsd(p.meta0, p.fees[0], p.meta1, p.fees[1]) : null;
+      if (v == null) liqOk = false; else liq += v;
+      if (f == null) feesOk = false; else fees += f;
+    });
+    if (live.length) {
+      const summary = document.createElement("div");
+      summary.className = "v3-pos-summary";
+      const cell = (label, text, tip) => '<div class="v3-pstat"><span>' + esc(label) + '</span><strong title="' + esc(tip) + '">' + esc(text) + "</strong></div>";
+      summary.innerHTML = cell("Positions", String(live.length), "")
+        + cell("Liquidity value", liqOk ? "≈ " + fmtUsd(liq) : "—", "≈ on-chain price")
+        + cell("Uncollected fees", feesOk ? "≈ " + fmtUsd(fees) : "—", "≈ on-chain price");
+      summary.className = "v3-pstats v3-pos-summary";
+      list.appendChild(summary);
+    }
     state.positions.forEach((position) => list.appendChild(positionCard(position)));
   }
 
@@ -2561,6 +3313,10 @@
   function pairAmounts(position, a0, a1) {
     return fmtAmount(a0, position.meta0.decimals, 6) + " " + position.meta0.symbol
       + " + " + fmtAmount(a1, position.meta1.decimals, 6) + " " + position.meta1.symbol;
+  }
+
+  function pairAmountsUsd(position, a0, a1) {
+    return pairAmounts(position, a0, a1) + usdSuffix(pairUsd(position.meta0, a0, position.meta1, a1));
   }
 
   function positionInvert(position) {
@@ -2611,8 +3367,8 @@
         : '<span class="v3-badge bad">● Out of range</span>');
     }
     if (isFull) badges.push('<span class="v3-badge full">Full range</span>');
-    const feeText = position.fees ? pairAmounts(position, position.fees[0], position.fees[1]) : "—";
-    const amountText = position.amounts ? pairAmounts(position, position.amounts[0], position.amounts[1]) : "—";
+    const feeText = position.fees ? pairAmountsUsd(position, position.fees[0], position.fees[1]) : "—";
+    const amountText = position.amounts ? pairAmountsUsd(position, position.amounts[0], position.amounts[1]) : "—";
     const nftUrl = V3_CONFIG.explorer + "/nft/" + V3_CONFIG.NonfungiblePositionManager + "/" + position.tokenId.toString();
     card.innerHTML = ""
       + '<div class="v3-pos-head"><div class="v3-pcard-title">' + esc(m0.symbol) + " / " + esc(m1.symbol)
@@ -2700,8 +3456,8 @@
       const bps = readSlippageBps();
       const sym = (meta) => (bnbBox && bnbBox.checked && collectBox.checked && isWethAddress(meta.address) ? "BNB" : meta.symbol);
       const fmt = (a0, a1) => fmtAmount(a0, m0.decimals, 6) + " " + sym(m0) + " + " + fmtAmount(a1, m1.decimals, 6) + " " + sym(m1);
-      preview.textContent = "You receive ≈ " + fmt(out.out0, out.out1)
-        + (collectOut(collectBox) && position.fees ? " plus fees " + fmt(position.fees[0], position.fees[1]) : "")
+      preview.textContent = "You receive ≈ " + fmt(out.out0, out.out1) + usdSuffix(pairUsd(m0, out.out0, m1, out.out1))
+        + (collectOut(collectBox) && position.fees ? " plus fees " + fmt(position.fees[0], position.fees[1]) + usdSuffix(pairUsd(m0, position.fees[0], m1, position.fees[1])) : "")
         + ". Minimum: " + fmt(applySlippage(out.out0, bps), applySlippage(out.out1, bps)) + "."
         + (collectBox.checked ? "" : " Tokens stay on the position until you collect.");
     };
@@ -2956,36 +3712,58 @@
     }
   }
 
-  // Live reference price from the USDT/WBNB pool (slot0 only, nothing invented).
+  // Live BNB price: slot0 of the SoneVibe V3 USDT/WBNB pool, or PancakeSwap V2 reserves if that pool is empty.
   async function loadOverview() {
     const value = $("statPrice");
     const sub = $("statPriceSub");
-    if (!contractsReady() || !state.rpc) return;
+    if (!contractsReady() || !state.rpc) {
+      value.textContent = "—";
+      return;
+    }
+    const addLink = (href, text) => {
+      const link = document.createElement("a");
+      link.href = href;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = text;
+      sub.appendChild(link);
+    };
+    let pool = null;
+    let pair = null;
     try {
       const usdt = state.tokens.find((t) => t.address && t.address.toLowerCase() === REFERENCE_PAIR.tokenA.toLowerCase())
         || await tokenMeta(REFERENCE_PAIR.tokenA);
       const wbnb = await tokenMeta(REFERENCE_PAIR.tokenB);
-      const pair = alignedPair(usdt, wbnb);
-      const pool = await poolAt(pair.token0, pair.token1, REFERENCE_PAIR.fee);
-      if (!pool || pool.sqrtPrice === 0n) {
-        value.textContent = "—";
-        sub.textContent = "Reference pool not initialized";
-        return;
-      }
-      state.overviewPool = pool;
-      const invert = defaultInvert(pair.meta0, pair.meta1);
-      value.textContent = formatPrice(pool.sqrtPrice, pair.meta0.decimals, pair.meta1.decimals, invert);
-      sub.textContent = "";
-      sub.appendChild(document.createTextNode(priceUnit(pair.meta0, pair.meta1, invert) + " · " + feeLabel(REFERENCE_PAIR.fee) + " pool · "));
-      const link = document.createElement("a");
-      link.href = V3_CONFIG.explorer + "/address/" + pool.address;
-      link.target = "_blank";
-      link.rel = "noopener";
-      link.textContent = "BscScan ↗";
-      sub.appendChild(link);
+      pair = alignedPair(usdt, wbnb);
+      pool = await poolAt(pair.token0, pair.token1, REFERENCE_PAIR.fee);
     } catch (error) {
+      pool = null;
+    }
+    if (pool && pool.sqrtPrice > 0n && pool.liquidity > 0n) {
+      state.overviewPool = pool;
+      const wbnbIs0 = pair.token0.toLowerCase() === REFERENCE_PAIR.tokenB.toLowerCase();
+      const wbnbUsd = priceFloat(pool.sqrtPrice, pair.meta0.decimals, pair.meta1.decimals, !wbnbIs0);
+      state.wbnbUsd = Number.isFinite(wbnbUsd) && wbnbUsd > 0 ? wbnbUsd : null;
+      const invert = defaultInvert(pair.meta0, pair.meta1);
+      value.textContent = state.wbnbUsd ? fmtUsd(state.wbnbUsd) : formatPrice(pool.sqrtPrice, pair.meta0.decimals, pair.meta1.decimals, invert);
+      value.title = "≈ on-chain price";
+      sub.textContent = "";
+      sub.appendChild(document.createTextNode(priceUnit(pair.meta0, pair.meta1, invert) + " · SoneVibe V3 " + feeLabel(REFERENCE_PAIR.fee) + " pool · "));
+      addLink(V3_CONFIG.explorer + "/address/" + pool.address, "BscScan ↗");
+      return;
+    }
+    try {
+      state.wbnbUsd = await v2WbnbUsd();
+    } catch (error) {
+      state.wbnbUsd = null;
+    }
+    if (state.wbnbUsd) {
+      value.textContent = fmtUsd(state.wbnbUsd);
+      value.title = "≈ on-chain price";
+      sub.textContent = "USDT per 1 WBNB · PancakeSwap V2 reserves (SoneVibe V3 reference pool is empty)";
+    } else {
       value.textContent = "—";
-      sub.textContent = "Could not read the reference pool";
+      sub.textContent = "Could not read an on-chain BNB price";
     }
   }
 
@@ -3019,6 +3797,9 @@
     $("closeApprove").onclick = () => closeApproval(false);
     $("approveCancel").onclick = () => closeApproval(false);
     $("approveConfirm").onclick = () => closeApproval(true);
+    $("closeReview").onclick = () => closeReview(false);
+    $("reviewCancel").onclick = () => closeReview(false);
+    $("reviewConfirm").onclick = () => closeReview(true);
     $("btnSwitchChain").onclick = async () => {
       try { await switchToBnb(); } catch (error) { setStatus("swapStatus", explain(error)); }
     };
@@ -3033,7 +3814,7 @@
       const next = state.tokenIn;
       state.tokenIn = state.tokenOut || NATIVE;
       state.tokenOut = next;
-      const amount = $("amountOut").value;
+      const amount = $("amountOut").value ? ($("amountOut").dataset.full || $("amountOut").value) : "";
       $("amountIn").value = amount && amount !== "—" ? amount : "";
       renderTokenButtons();
       refreshBalances();
@@ -3082,18 +3863,24 @@
       button.onclick = () => applyRangePreset(button.getAttribute("data-range"));
     });
     $("slippageInput").addEventListener("input", () => {
+      state.slipAuto = false;
       slippageLabel();
       scheduleQuote();
       scheduleMintPreview();
     });
     document.querySelectorAll("[data-slip]").forEach((button) => {
       button.onclick = () => {
-        $("slippageInput").value = button.getAttribute("data-slip");
+        const v = button.getAttribute("data-slip");
+        state.slipAuto = v === "auto";
+        $("slippageInput").value = state.slipAuto ? String(V3_CONFIG.defaultSlippagePercent) : v;
         slippageLabel();
         scheduleQuote();
         scheduleMintPreview();
       };
     });
+    document.querySelectorAll("[data-open-settings]").forEach((button) => { button.onclick = openSettings; });
+    $("closeSettings").onclick = closeSettings;
+    $("settingsDone").onclick = closeSettings;
     $("tokenSearch").addEventListener("input", () => renderTokenChoices($("tokenSearch").value));
     document.addEventListener("click", (event) => {
       if (!event.target.closest("#btnConnect") && !event.target.closest("#accountDropdown")) {
@@ -3101,12 +3888,16 @@
       }
       if (event.target.classList && event.target.classList.contains("modal-overlay")) {
         if (event.target.id === "approveModal") closeApproval(false);
+        else if (event.target.id === "reviewModal") closeReview(false);
+        else if (event.target.id === "settingsModal") closeSettings();
         else event.target.classList.remove("open");
       }
     });
     document.addEventListener("keydown", (event) => {
       if (event.key !== "Escape") return;
       closeApproval(false);
+      closeReview(false);
+      if ($("settingsModal").classList.contains("open")) closeSettings();
       $("walletModal").classList.remove("open");
       $("tokenModal").classList.remove("open");
     });
@@ -3145,7 +3936,7 @@
     await loadTokenList();
     await loadFees();
     syncButtons();
-    loadOverview();
+    state.overviewTask = loadOverview();
     scheduleQuote();
     scheduleMintPreview();
     await restoreWallet();
