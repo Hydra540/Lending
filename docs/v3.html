@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Uniswap V3 | SoneVibe</title>
+  <title>SoneVibe V3 | SoneVibe</title>
   <link rel="canonical" href="https://sonevibe.github.io/Lending/v3.html">
-  <meta name="description" content="Swap tokens and manage Uniswap V3 liquidity on BNB Chain. Prices and amounts come from the chain. Nothing on this page is a guaranteed return.">
+  <meta name="description" content="Swap tokens and manage SoneVibe V3 concentrated liquidity on BNB Chain. Prices and amounts come from the chain. Nothing on this page is a guaranteed return.">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="icon" type="image/svg+xml" href="icons/vibe.svg">
@@ -104,7 +104,7 @@
     <div class="main-content">
       <header>
         <div>
-          <h1 class="v3-page-title">Uniswap V3</h1>
+          <h1 class="v3-page-title">SoneVibe V3</h1>
           <p class="v3-page-sub">Swap and concentrated liquidity on BNB Chain</p>
         </div>
         <div class="nav-group">
@@ -150,8 +150,6 @@
         <span> This page uses BNB Chain (chain id 56).</span>
         <button type="button" id="btnSwitchChain" class="btn-primary v3-switch-btn">Switch to BNB Chain</button>
       </div>
-
-      <p class="v3-note">This page does not create pools. It only works with pools that already exist.</p>
 
       <div class="v3-tabs" role="tablist">
         <button type="button" class="btn-ghost" id="tabSwap" role="tab" aria-selected="true" aria-controls="panelSwap">Swap</button>
@@ -273,12 +271,28 @@
           <div class="v3-note">Fee tier</div>
           <div class="v3-fees" id="mintFeeRow" role="group" aria-label="New position fee tier"></div>
 
+          <p class="v3-note" id="mintPoolInfo" role="status">Select two tokens to check the pool price.</p>
+
+          <div class="token-input-box-pro v3-mt-10" id="initPriceBox" hidden>
+            <label for="initPrice" id="initPriceLabel">Starting price</label>
+            <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="initPrice" placeholder="e.g. 600">
+            <p class="v3-note">This pool does not exist yet on SoneVibe V3. Enter the initial market price to create and initialize it in the same transaction.</p>
+          </div>
+
+          <div class="v3-note">Price range</div>
+          <div class="v3-fees" id="rangePresetRow" role="group" aria-label="Price range presets">
+            <button type="button" class="btn-ghost" data-range="full" aria-pressed="false">Full range</button>
+            <button type="button" class="btn-ghost" data-range="10" aria-pressed="false">±10%</button>
+            <button type="button" class="btn-ghost" data-range="25" aria-pressed="false">±25%</button>
+            <button type="button" class="btn-ghost" data-range="50" aria-pressed="false">±50%</button>
+          </div>
+
           <div class="token-input-box-pro v3-mt-12">
             <label for="priceMin" id="priceMinLabel">Min price</label>
             <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="priceMin" placeholder="0.0">
             <label for="priceMax" id="priceMaxLabel" class="v3-block-label">Max price</label>
             <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="priceMax" placeholder="0.0">
-            <p class="v3-note" id="priceHelp">Prices are token1 per 1 token0, after the pair is sorted by address. The lower price rounds down to the tick spacing. The upper price rounds up.</p>
+            <p class="v3-note" id="priceHelp">Prices are token1 per 1 token0, after the pair is sorted by address. Choose Full range for all prices (0 to ∞), or pick a custom range.</p>
           </div>
 
           <div class="swap-details" id="mintDetails">
