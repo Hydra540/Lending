@@ -560,15 +560,6 @@
     return divUp(amount, factor) * factor;
   }
 
-  const SUBSCRIPT = "₀₁₂₃₄₅₆₇₈₉";
-  // Display only: 0.00000948 -> 0.0₅948 (never used for input values).
-  function compactZeros(text) {
-    const match = /^0\.(0{4,})(\d+)$/.exec(text);
-    if (!match) return text;
-    const sub = String(match[1].length).split("").map((d) => SUBSCRIPT[Number(d)]).join("");
-    return "0.0" + sub + match[2].slice(0, 4);
-  }
-
   // Plain decimal string truncated (never rounded up) to about 8 significant digits.
   function shortUnits(amount, decimals) {
     const full = trimUnits(amount, decimals);
@@ -582,10 +573,30 @@
     return cut ? whole + "." + cut : whole;
   }
 
+  const TINY_AMOUNT = "<0.00001";
+
+  // Display only: rounds to `sig` significant digits; dust below 0.00001 shows as "<0.00001".
   function fmtAmount(amount, decimals, sig) {
     if (amount == null) return "—";
     if (amount === 0n) return "0";
-    return compactZeros(formatSig(amount, 10n ** BigInt(decimals), sig || 6));
+    const scale = 10n ** BigInt(decimals);
+    if (amount * 100000n < scale) return TINY_AMOUNT;
+    return formatSig(amount, scale, sig || 6);
+  }
+
+  function shortAddr(address) {
+    return address ? address.slice(0, 6) + "…" + address.slice(-4) : "";
+  }
+
+  // Exact amount for tooltips.
+  function exactAmount(amount, decimals) {
+    return amount == null ? "" : "Exact: " + trimUnits(amount, decimals);
+  }
+
+  // Token symbol as users expect it: wrapped BNB reads as "BNB".
+  function displaySymbol(meta) {
+    if (!meta) return "";
+    return meta.native || isWethAddress(meta.address) ? "BNB" : meta.symbol;
   }
 
   function mulDiv(a, b, denominator) {
@@ -1023,7 +1034,7 @@
         span.textContent = "Price math failed a local check. Actions stay off.";
       } else if (state.verifyingContracts) {
         strong.textContent = "Verifying contracts on BNB Chain… ";
-        span.textContent = "Checking deployed bytecode and factory owner before enabling actions.";
+        span.textContent = "Checking the SoneVibe V3 contracts before enabling actions.";
       } else if (state.verifyError) {
         strong.textContent = "Contracts not ready. ";
         span.textContent = state.verifyError;
@@ -1054,9 +1065,12 @@
       dot.style.color = "var(--success)";
       text.textContent = state.user ? "Connected · BNB Chain" : "Not connected · BNB Chain";
     }
-    const spender = contractsReady() ? V3_CONFIG.SwapRouter : "—";
-    $("spenderDisplay").textContent = spender;
-    $("mintSpender").textContent = contractsReady() ? V3_CONFIG.NonfungiblePositionManager : "—";
+    const named = (id, name, address) => {
+      $(id).textContent = contractsReady() ? name + " · " + shortAddr(address) : "—";
+      $(id).title = contractsReady() ? address : "";
+    };
+    named("spenderDisplay", "SoneVibe V3 Router", V3_CONFIG.SwapRouter);
+    named("mintSpender", "SoneVibe V3 Positions", V3_CONFIG.NonfungiblePositionManager);
   }
 
   async function loadTokenList() {
@@ -1239,12 +1253,13 @@
       right.className = "v3-token-bal";
       const amt = document.createElement("strong");
       amt.textContent = fmtAmount(bal, token.decimals, 6);
+      amt.title = exactAmount(bal, token.decimals);
       right.appendChild(amt);
       const usd = valueUsd(token, bal);
       if (usd != null && bal > 0n) {
         const u = document.createElement("span");
-        u.textContent = "≈ " + fmtUsd(usd);
-        u.title = "≈ on-chain price";
+        u.textContent = approxUsd(usd);
+        u.title = "On-chain price";
         right.appendChild(u);
       }
       button.appendChild(right);
@@ -1397,6 +1412,7 @@
       return;
     }
     el.textContent = fmtAmount(amount, token.decimals, 6);
+    el.title = exactAmount(amount, token.decimals);
     el.title = trimUnits(amount, token.decimals) + " " + token.symbol;
   }
 
@@ -1446,7 +1462,7 @@
     if (!state.fees.some((tier) => tier.fee === state.mintFee)) state.mintFee = preferred ? preferred.fee : null;
     renderFees();
     $("feeHint").textContent = state.fees.length
-      ? "Enabled tiers come from factory.feeAmountTickSpacing (tiers with spacing 0 stay hidden). Auto quotes every enabled tier and picks the best output."
+      ? "Only fee tiers enabled on the SoneVibe V3 factory are shown. Auto checks every tier and picks the best quote."
       : "The factory did not report an enabled fee tier.";
     $("statTiers").textContent = state.fees.length ? state.fees.map((tier) => tier.label).join(" · ") : "None";
   }
@@ -1607,11 +1623,7 @@
     if (state.rateFlip) flip = !flip;
     const base = flip ? { token: q.tokenOut, amount: q.amountOut } : { token: q.tokenIn, amount: q.amountIn };
     const other = flip ? { token: q.tokenIn, amount: q.amountIn } : { token: q.tokenOut, amount: q.amountOut };
-    const rate = formatSig(
-      other.amount * (10n ** BigInt(base.token.decimals)),
-      base.amount * (10n ** BigInt(other.token.decimals)),
-      6
-    );
+    const rate = fmtFloat(toFloat(other.amount, other.token.decimals) / toFloat(base.amount, base.token.decimals));
     el.textContent = "1 " + base.token.symbol + " = " + rate + " " + other.token.symbol + " ⇄";
   }
 
@@ -1767,7 +1779,7 @@
   function fmtUsd(value) {
     if (value == null || !Number.isFinite(value)) return "";
     if (value === 0) return "$0.00";
-    if (value < 0.01) return "<$0.01";
+    if (value < 0.01) return "< $0.01";
     if (value >= 1e6) return "$" + value.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 2 });
     return "$" + value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
@@ -1788,8 +1800,14 @@
     return v0 == null || v1 == null ? null : v0 + v1;
   }
 
+  // "≈ $1.23", or "< $0.01" for dust (never "≈ <").
+  function approxUsd(value) {
+    if (value == null || !Number.isFinite(value)) return "";
+    return value > 0 && value < 0.01 ? fmtUsd(value) : "≈ " + fmtUsd(value);
+  }
+
   function usdSuffix(value) {
-    return value == null ? "" : " (≈ " + fmtUsd(value) + ")";
+    return value == null ? "" : " (" + approxUsd(value) + ")";
   }
 
   // Writes "≈ $X" into `el`, or clears it when no on-chain price exists.
@@ -1809,8 +1827,8 @@
       return null;
     }
     const value = toFloat(amount, meta.decimals) * price;
-    el.textContent = "≈ " + fmtUsd(value);
-    el.title = "≈ on-chain price: 1 " + meta.symbol + " ≈ " + fmtUsd(price);
+    el.textContent = approxUsd(value);
+    el.title = "On-chain price: 1 " + displaySymbol(meta) + " ≈ " + fmtUsd(price);
     return value;
   }
 
@@ -1858,7 +1876,7 @@
     let text = fmtAmount(tvl.amount0, tvl.pair.meta0.decimals, 5) + " " + tvlSymbol(tvl.pair.meta0)
       + " + " + fmtAmount(tvl.amount1, tvl.pair.meta1.decimals, 5) + " " + tvlSymbol(tvl.pair.meta1);
     if (tvl.usd != null) {
-      text += " (≈ " + fmtUsd(tvl.usd) + " USD, on-chain balances)";
+      text += " (" + approxUsd(tvl.usd) + ", on-chain balances)";
     }
     return text;
   }
@@ -2512,13 +2530,19 @@
     scheduleMintPreview();
   }
 
+  // Display price: 2 decimals at or above 1 (e.g. 547.70), 4 significant digits below 1 (e.g. 0.001789).
   function fmtFloat(value) {
     if (value === Infinity) return "∞";
     if (!Number.isFinite(value) || value <= 0) return "0";
-    if (value >= 1e15 || value < 1e-12) return value.toExponential(2);
-    if (value >= 1000) return Math.round(value).toLocaleString("en-US");
-    if (value >= 1) return String(Number(value.toPrecision(5)));
-    return String(Number(value.toPrecision(4)));
+    if (value >= 1e9) return value.toLocaleString("en-US", { notation: "compact", maximumFractionDigits: 2 });
+    if (value >= 1) return value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    if (value < 1e-8) return "<0.00000001";
+    const digits = Math.min(20, Math.max(4, 3 - Math.floor(Math.log10(value))));
+    return value.toFixed(digits);
+  }
+
+  function displayPrice(sqrtPrice, decimals0, decimals1, invert) {
+    return fmtFloat(priceFloat(sqrtPrice, decimals0, decimals1, invert));
   }
 
   function setPct(id, value) {
@@ -2575,7 +2599,9 @@
     const fill = make("v3-rangebar-fill" + (view.full ? " full" : (inRange ? "" : " out")));
     fill.style.left = left + "%";
     fill.style.width = Math.max(0.6, right - left) + "%";
+    const slim = el.classList.contains("slim");
     const label = (cls, text, at) => {
+      if (slim) return;
       const node = make(cls, text);
       node.style.left = at + "%";
       node.style.transform = at < 25 ? "translateX(0)" : (at > 75 ? "translateX(-100%)" : "translateX(-50%)");
@@ -2747,7 +2773,7 @@
       total.textContent = "No on-chain USD price";
       return;
     }
-    total.textContent = "≈ " + fmtUsd((va || 0) + (vb || 0));
+    total.textContent = approxUsd((va || 0) + (vb || 0));
   }
 
   function relinkAmountsInner() {
@@ -2799,7 +2825,7 @@
       const liquidity = getLiquidityForAmount1(sqrtA, sqrt, amount);
       other = amount0ForLiquidityUp(sqrt, sqrtB, liquidity);
     }
-    other = ceilSig(other, 10);
+    other = ceilSig(other, 6);
     depInput.value = other === 0n ? "0" : trimUnits(other, depToken.decimals);
   }
 
@@ -2857,7 +2883,7 @@
     if (state.mintPool) {
       el.appendChild(document.createTextNode(
         "Current price: 1 " + base.symbol + " = "
-        + formatPrice(state.mintPool.sqrtPrice, pair.meta0.decimals, pair.meta1.decimals, inv) + " " + quote.symbol
+        + displayPrice(state.mintPool.sqrtPrice, pair.meta0.decimals, pair.meta1.decimals, inv) + " " + quote.symbol
         + (state.mintPool.liquidity === 0n ? " · no active liquidity" : "") + " · "
       ));
       const link = document.createElement("a");
@@ -3007,11 +3033,9 @@
       $("rangePreview").textContent = view.full
         ? "Full range (0 – ∞)"
         : fmtFloat(view.min) + " – " + fmtFloat(view.max) + " " + unit;
-      const inside = plan.pool.tick >= plan.ticks.tickLower && plan.pool.tick < plan.ticks.tickUpper;
-      $("tickPreview").textContent = plan.ticks.tickLower + " to " + plan.ticks.tickUpper
-        + " (" + (inside ? "price inside range" : "price outside range") + ")";
-      $("mintMinPreview").textContent = fmtAmount(plan.min0, pair.meta0.decimals, 8) + " " + pair.meta0.symbol
-        + " + " + fmtAmount(plan.min1, pair.meta1.decimals, 8) + " " + pair.meta1.symbol;
+      $("tickPreview").textContent = plan.ticks.tickLower + " to " + plan.ticks.tickUpper;
+      $("mintMinPreview").textContent = fmtAmount(plan.min0, pair.meta0.decimals, 6) + " " + pair.meta0.symbol
+        + " + " + fmtAmount(plan.min1, pair.meta1.decimals, 6) + " " + pair.meta1.symbol;
       const short = [];
       if (state.user) {
         if (state.balances.mintA != null && plan.amountA > state.balances.mintA) short.push(state.mintA.symbol);
@@ -3270,9 +3294,11 @@
     const list = $("positionList");
     list.textContent = "";
     if (state.watch && !sameAddress(state.watch, state.user)) {
-      const note = document.createElement("p");
-      note.className = "v3-note";
-      note.textContent = "Read-only view of " + state.watch + ". Actions are only available for your connected wallet.";
+      const note = document.createElement("div");
+      note.className = "v3-readonly";
+      note.setAttribute("role", "status");
+      note.title = state.watch;
+      note.textContent = "👁 Viewing " + shortAddr(state.watch) + " · read-only";
       list.appendChild(note);
     }
     if (truncated) {
@@ -3297,8 +3323,8 @@
       summary.className = "v3-pos-summary";
       const cell = (label, text, tip) => '<div class="v3-pstat"><span>' + esc(label) + '</span><strong title="' + esc(tip) + '">' + esc(text) + "</strong></div>";
       summary.innerHTML = cell("Positions", String(live.length), "")
-        + cell("Liquidity value", liqOk ? "≈ " + fmtUsd(liq) : "—", "≈ on-chain price")
-        + cell("Uncollected fees", feesOk ? "≈ " + fmtUsd(fees) : "—", "≈ on-chain price");
+        + cell("Liquidity value", liqOk ? approxUsd(liq) : "—", "From on-chain prices")
+        + cell("Unclaimed fees", feesOk ? approxUsd(fees) : "—", "From on-chain prices. Fees are variable, not guaranteed.");
       summary.className = "v3-pstats v3-pos-summary";
       list.appendChild(summary);
     }
@@ -3310,13 +3336,19 @@
     return found ? found.label : (fee / 10000) + "%";
   }
 
-  function pairAmounts(position, a0, a1) {
-    return fmtAmount(a0, position.meta0.decimals, 6) + " " + position.meta0.symbol
-      + " + " + fmtAmount(a1, position.meta1.decimals, 6) + " " + position.meta1.symbol;
+  // One readable token line per token, each with its exact value as a tooltip.
+  function amountsHtml(position, a0, a1) {
+    const line = (amount, meta) => '<span title="' + esc(exactAmount(amount, meta.decimals) + " " + meta.symbol) + '">'
+      + esc(fmtAmount(amount, meta.decimals, 4)) + " " + esc(displaySymbol(meta)) + "</span>";
+    const usd = pairUsd(position.meta0, a0, position.meta1, a1);
+    return '<span class="v3-amt-lines">' + line(a0, position.meta0) + '<span class="v3-plus">+</span>' + line(a1, position.meta1) + "</span>"
+      + (usd == null ? "" : '<span class="v3-amt-usd" title="From on-chain prices">' + esc(approxUsd(usd)) + "</span>");
   }
 
-  function pairAmountsUsd(position, a0, a1) {
-    return pairAmounts(position, a0, a1) + usdSuffix(pairUsd(position.meta0, a0, position.meta1, a1));
+  function compactInt(value) {
+    const text = value.toString();
+    if (text.length <= 7) return text.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    return text[0] + "." + text.slice(1, 3) + "e" + (text.length - 1);
   }
 
   function positionInvert(position) {
@@ -3355,7 +3387,9 @@
       { lower: position.tickLower, upper: position.tickUpper },
       spacing, invert, position.sqrtPrice
     );
-    const unit = priceUnit(m0, m1, invert);
+    const d0 = { symbol: displaySymbol(m0) };
+    const d1 = { symbol: displaySymbol(m1) };
+    const unit = priceUnit(d0, d1, invert);
     const hasWeth = isWethAddress(m0.address) || isWethAddress(m1.address);
     const own = sameAddress(state.positionsOwner, state.user);
     const feesZero = !!(position.fees && position.fees[0] === 0n && position.fees[1] === 0n);
@@ -3367,30 +3401,40 @@
         : '<span class="v3-badge bad">● Out of range</span>');
     }
     if (isFull) badges.push('<span class="v3-badge full">Full range</span>');
-    const feeText = position.fees ? pairAmountsUsd(position, position.fees[0], position.fees[1]) : "—";
-    const amountText = position.amounts ? pairAmountsUsd(position, position.amounts[0], position.amounts[1]) : "—";
+    const feeHtml = position.fees ? amountsHtml(position, position.fees[0], position.fees[1]) : "—";
+    const amountHtml = position.amounts ? amountsHtml(position, position.amounts[0], position.amounts[1]) : "—";
+    const tokenUrl = (meta) => V3_CONFIG.explorer + "/token/" + meta.address;
     const nftUrl = V3_CONFIG.explorer + "/nft/" + V3_CONFIG.NonfungiblePositionManager + "/" + position.tokenId.toString();
     card.innerHTML = ""
-      + '<div class="v3-pos-head"><div class="v3-pcard-title">' + esc(m0.symbol) + " / " + esc(m1.symbol)
+      + '<div class="v3-pos-head"><div class="v3-pcard-title">' + esc(d0.symbol) + " / " + esc(d1.symbol)
       + ' <span class="v3-badge">' + esc(feeLabel(position.fee)) + '</span>'
       + ' <span class="v3-badge muted">#' + esc(position.tokenId.toString()) + "</span></div>"
       + '<div class="v3-badges">' + badges.join("") + "</div></div>"
-      + '<div class="v3-rangebar" data-bar aria-hidden="true"></div>'
-      + '<div class="v3-split"><span class="v3-note" style="margin:0">Prices in ' + esc(unit) + '</span>'
+      + '<div class="v3-split"><span class="v3-note" style="margin:0">Price range · ' + esc(unit) + '</span>'
       + '<button type="button" class="v3-mini" data-invert aria-label="Invert price direction">⇄ Invert</button></div>'
+      + '<div class="v3-rangebar slim" data-bar aria-hidden="true"></div>'
       + '<div class="v3-pstats">'
-      + '<div class="v3-pstat"><span>Min price</span><strong>' + esc(view.minIsZero ? "0" : fmtFloat(view.min)) + "</strong></div>"
-      + '<div class="v3-pstat"><span>Current price</span><strong>' + esc(view.cur != null ? fmtFloat(view.cur) : "—") + "</strong></div>"
-      + '<div class="v3-pstat"><span>Max price</span><strong>' + esc(view.maxIsInf ? "∞" : fmtFloat(view.max)) + "</strong></div>"
+      + '<div class="v3-pstat"><span>Min</span><strong>' + esc(view.minIsZero ? "0" : fmtFloat(view.min)) + "</strong></div>"
+      + '<div class="v3-pstat cur"><span>Current</span><strong>' + esc(view.cur != null ? fmtFloat(view.cur) : "—") + "</strong></div>"
+      + '<div class="v3-pstat"><span>Max</span><strong>' + esc(view.maxIsInf ? "∞" : fmtFloat(view.max)) + "</strong></div>"
       + "</div>"
-      + '<div class="detail-row"><span>Liquidity</span><span>' + esc(amountText) + "</span></div>"
-      + '<div class="detail-row"><span>Uncollected fees</span><span>' + esc(feeText) + "</span></div>"
-      + '<div class="detail-row"><span>Liquidity units</span><span class="mono">' + esc(position.liquidity.toString()) + "</span></div>"
+      + '<div class="detail-row"><span>Your liquidity</span><span class="v3-amt">' + amountHtml + "</span></div>"
+      + '<div class="detail-row"><span>Unclaimed fees</span><span class="v3-amt">' + feeHtml + "</span></div>"
+      + '<details class="v3-more"><summary>Details</summary>'
+      + '<div class="detail-row"><span>Position ID</span><span>NFT #' + esc(position.tokenId.toString()) + "</span></div>"
+      + '<div class="detail-row"><span>Pool</span><span>' + esc(m0.symbol) + " / " + esc(m1.symbol) + " · " + esc(feeLabel(position.fee)) + " fee</span></div>"
+      + '<div class="detail-row"><span title="Internal liquidity amount used by the pool contract. It is not a token amount.">Liquidity (contract units) ⓘ</span>'
+      + '<span title="' + esc(position.liquidity.toString()) + '">' + esc(compactInt(position.liquidity)) + "</span></div>"
+      + '<div class="detail-row"><span title="Price range limits in the pool contract format.">Range ticks ⓘ</span><span>'
+      + esc(position.tickLower + " to " + position.tickUpper) + "</span></div>"
       + '<div class="v3-links">'
       + (position.poolAddress
-        ? '<a href="' + esc(V3_CONFIG.explorer + "/address/" + position.poolAddress) + '" target="_blank" rel="noopener">Pool on BscScan ↗</a>'
+        ? '<a href="' + esc(V3_CONFIG.explorer + "/address/" + position.poolAddress) + '" target="_blank" rel="noopener">Pool ↗</a>'
         : "")
-      + '<a href="' + esc(nftUrl) + '" target="_blank" rel="noopener">NFT #' + esc(position.tokenId.toString()) + " on BscScan ↗</a></div>"
+      + '<a href="' + esc(nftUrl) + '" target="_blank" rel="noopener">NFT #' + esc(position.tokenId.toString()) + " ↗</a>"
+      + '<a href="' + esc(tokenUrl(m0)) + '" target="_blank" rel="noopener">' + esc(m0.symbol) + " ↗</a>"
+      + '<a href="' + esc(tokenUrl(m1)) + '" target="_blank" rel="noopener">' + esc(m1.symbol) + " ↗</a></div>"
+      + "</details>"
       + '<div class="v3-actions">'
       + (closed ? "" : '<button type="button" class="btn-ghost" data-act="add">Add liquidity</button>')
       + (closed ? "" : '<button type="button" class="btn-ghost" data-act="remove">Remove liquidity</button>')
@@ -3455,7 +3499,7 @@
       }
       const bps = readSlippageBps();
       const sym = (meta) => (bnbBox && bnbBox.checked && collectBox.checked && isWethAddress(meta.address) ? "BNB" : meta.symbol);
-      const fmt = (a0, a1) => fmtAmount(a0, m0.decimals, 6) + " " + sym(m0) + " + " + fmtAmount(a1, m1.decimals, 6) + " " + sym(m1);
+      const fmt = (a0, a1) => fmtAmount(a0, m0.decimals, 4) + " " + sym(m0) + " + " + fmtAmount(a1, m1.decimals, 4) + " " + sym(m1);
       preview.textContent = "You receive ≈ " + fmt(out.out0, out.out1) + usdSuffix(pairUsd(m0, out.out0, m1, out.out1))
         + (collectOut(collectBox) && position.fees ? " plus fees " + fmt(position.fees[0], position.fees[1]) + usdSuffix(pairUsd(m0, position.fees[0], m1, position.fees[1])) : "")
         + ". Minimum: " + fmt(applySlippage(out.out0, bps), applySlippage(out.out1, bps)) + "."
@@ -3684,7 +3728,7 @@
     const note = $("watchNote");
     if (!text) {
       state.watch = null;
-      note.textContent = "Showing positions for the connected wallet.";
+      note.textContent = "";
       loadPositions();
       return;
     }
@@ -3693,7 +3737,7 @@
       return;
     }
     state.watch = ethers.getAddress(text);
-    note.textContent = "Read-only view. Nothing can be signed for this address.";
+    note.textContent = "";
     loadPositions();
   }
 
@@ -3702,7 +3746,7 @@
     const sub = $("statVerifiedSub");
     if (state.contractsVerified) {
       value.textContent = ADDRESS_KEYS.length + " / " + ADDRESS_KEYS.length + " verified";
-      sub.textContent = "Bytecode + factory owner checked on load";
+      sub.textContent = "Checked on-chain when the page loads";
     } else if (state.verifyingContracts) {
       value.textContent = "Checking…";
       sub.textContent = "Reading BNB Chain";
@@ -3745,10 +3789,10 @@
       const wbnbUsd = priceFloat(pool.sqrtPrice, pair.meta0.decimals, pair.meta1.decimals, !wbnbIs0);
       state.wbnbUsd = Number.isFinite(wbnbUsd) && wbnbUsd > 0 ? wbnbUsd : null;
       const invert = defaultInvert(pair.meta0, pair.meta1);
-      value.textContent = state.wbnbUsd ? fmtUsd(state.wbnbUsd) : formatPrice(pool.sqrtPrice, pair.meta0.decimals, pair.meta1.decimals, invert);
-      value.title = "≈ on-chain price";
+      value.textContent = state.wbnbUsd ? fmtUsd(state.wbnbUsd) : displayPrice(pool.sqrtPrice, pair.meta0.decimals, pair.meta1.decimals, invert);
+      value.title = "On-chain price";
       sub.textContent = "";
-      sub.appendChild(document.createTextNode(priceUnit(pair.meta0, pair.meta1, invert) + " · SoneVibe V3 " + feeLabel(REFERENCE_PAIR.fee) + " pool · "));
+      sub.appendChild(document.createTextNode(priceUnit({ symbol: displaySymbol(pair.meta0) }, { symbol: displaySymbol(pair.meta1) }, invert) + " · SoneVibe V3 " + feeLabel(REFERENCE_PAIR.fee) + " pool · "));
       addLink(V3_CONFIG.explorer + "/address/" + pool.address, "BscScan ↗");
       return;
     }
@@ -3759,7 +3803,7 @@
     }
     if (state.wbnbUsd) {
       value.textContent = fmtUsd(state.wbnbUsd);
-      value.title = "≈ on-chain price";
+      value.title = "On-chain price";
       sub.textContent = "USDT per 1 WBNB · PancakeSwap V2 reserves (SoneVibe V3 reference pool is empty)";
     } else {
       value.textContent = "—";

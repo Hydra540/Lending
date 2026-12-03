@@ -69,23 +69,23 @@
         <div class="glass-panel stat-card">
           <h3>BNB price</h3>
           <div class="stat-value" id="statPrice"><span class="v3-skel v3-skel-lg"></span></div>
-          <div class="v3-stat-sub" id="statPriceSub">Read from slot0 of the USDT / WBNB 0.05% pool.</div>
+          <div class="v3-stat-sub" id="statPriceSub">Live on-chain price.</div>
         </div>
         <div class="glass-panel stat-card">
           <h3>Enabled fee tiers</h3>
           <div class="stat-value" id="statTiers"><span class="v3-skel v3-skel-lg"></span></div>
-          <div class="v3-stat-sub">From factory.feeAmountTickSpacing.</div>
+          <div class="v3-stat-sub">Read live from the SoneVibe V3 factory.</div>
         </div>
         <div class="glass-panel stat-card">
           <h3>Contracts</h3>
           <div class="stat-value" id="statVerified"><span class="v3-skel v3-skel-lg"></span></div>
-          <div class="v3-stat-sub" id="statVerifiedSub">Bytecode and factory owner checked on load.</div>
+          <div class="v3-stat-sub" id="statVerifiedSub">Checked on-chain when the page loads.</div>
         </div>
       </div>
 
       <div id="deployBanner" class="v3-banner" role="status">
         <strong>Verifying contracts on BNB Chain…</strong>
-        <span> Checking deployed bytecode and factory owner before enabling actions.</span>
+        <span> Checking the SoneVibe V3 contracts before enabling actions.</span>
       </div>
       <div id="chainBanner" class="v3-banner" role="status" hidden>
         <strong>Wrong network.</strong>
@@ -162,7 +162,10 @@
             <div class="detail-row" id="tvlRow" hidden><span>Pool TVL</span><span id="tvlDisplay" class="v3-tvl-val"></span></div>
             <div class="detail-row"><span>Max slippage</span><span id="slipDetail">0.5%</span></div>
             <div class="detail-row"><span>Deadline</span><span>20 minutes</span></div>
-            <div class="detail-row"><span>Spender</span><span id="spenderDisplay" class="mono v3-small">—</span></div>
+            <details class="v3-more">
+              <summary>Details</summary>
+              <div class="detail-row"><span title="The contract that receives your exact-amount token approval.">Approval goes to ⓘ</span><span id="spenderDisplay" class="v3-small">—</span></div>
+            </details>
           </div>
           <div id="impactWarn" class="v3-alert warn" role="alert" hidden></div>
 
@@ -177,7 +180,7 @@
             <h3 class="v3-section-title">Your positions</h3>
             <button type="button" class="btn-ghost" id="btnRefreshPositions">Refresh</button>
           </div>
-          <p class="v3-note">Positions are read from the position manager NFT contract on BNB Chain. Token amounts are computed from liquidity, the pool price and the range. Uncollected fees come from a static call to collect. Fees are variable, not guaranteed.</p>
+          <p class="v3-subtitle">Your SoneVibe V3 liquidity, read live from BNB Chain. Fees are variable, not guaranteed.<i class="v3-info" tabindex="0" role="img" aria-label="How this is calculated" title="Each position is an NFT on BNB Chain. Token amounts come from the position's liquidity, the current pool price and its price range. Unclaimed fees are simulated on-chain. No indexer is used.">i</i></p>
           <div class="v3-watch-row" id="watchRow">
             <input type="text" id="watchAddress" placeholder="View any address (read-only), e.g. 0x…" autocomplete="off" spellcheck="false" aria-label="Wallet address to view (read-only)">
             <button type="button" class="btn-ghost" id="btnWatch">View</button>
@@ -225,7 +228,7 @@
 
           <div class="v3-section-label">
             <span>Set price range</span>
-            <button type="button" class="v3-mini" id="mintInvertBtn" aria-label="Invert price direction">⇄ <span id="mintDirLabel">token1 per token0</span></button>
+            <button type="button" class="v3-mini" id="mintInvertBtn" aria-label="Invert price direction">⇄ <span id="mintDirLabel">Select a pair</span></button>
           </div>
           <div class="v3-fees" id="rangePresetRow" role="group" aria-label="Price range presets">
             <button type="button" class="btn-ghost" data-range="full" aria-pressed="false">Full range</button>
@@ -258,7 +261,7 @@
               <span class="v3-pct" id="priceMaxPct"></span>
             </div>
           </div>
-          <p class="v3-note" id="priceHelp">Prices snap to the nearest valid tick for the fee tier. Full range covers every price (0 to ∞).</p>
+          <p class="v3-note" id="priceHelp">Prices snap to the nearest allowed step for this fee tier. Full range covers every price (0 to ∞).</p>
 
           <div class="v3-section-label"><span>Deposit amounts</span></div>
           <div class="token-input-box-pro" id="depBoxA">
@@ -298,11 +301,14 @@
           <div class="swap-details" id="mintDetails">
             <div class="detail-row"><span>Deposit value</span><span id="mintUsdTotal" title="Approximate value from on-chain prices">—</span></div>
             <div class="detail-row"><span>Range</span><span id="rangePreview">—</span></div>
-            <div class="detail-row"><span>Ticks</span><span id="tickPreview">—</span></div>
             <div class="detail-row"><span>Minimum amounts</span><span id="mintMinPreview">—</span></div>
             <div class="detail-row"><span>Max slippage</span><span id="mintSlipDetail">0.5%</span></div>
-            <div class="detail-row"><span>Spender</span><span id="mintSpender" class="mono">—</span></div>
             <div class="detail-row"><span>Deadline</span><span>20 minutes</span></div>
+            <details class="v3-more">
+              <summary>Details</summary>
+              <div class="detail-row"><span title="Price range limits in the pool contract format.">Range ticks ⓘ</span><span id="tickPreview">—</span></div>
+              <div class="detail-row"><span title="The contract that receives your exact-amount token approvals.">Approval goes to ⓘ</span><span id="mintSpender" class="v3-small">—</span></div>
+            </details>
           </div>
           <p class="v3-note">Trading fees earned by a position are variable, not guaranteed.</p>
 
@@ -411,7 +417,7 @@
       <div class="swap-details">
         <div class="detail-row"><span>Token</span><span id="approveToken">—</span></div>
         <div class="detail-row"><span>Amount</span><span id="approveAmount">—</span></div>
-        <div class="detail-row"><span>Spender</span><span id="approveSpender" class="mono">—</span></div>
+        <div class="detail-row"><span>Approved contract</span><span id="approveSpender" class="mono">—</span></div>
       </div>
       <p class="v3-note" id="approveExtra"></p>
       <button type="button" id="approveConfirm" class="btn-primary-pro">Approve</button>
