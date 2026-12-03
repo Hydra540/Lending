@@ -4,7 +4,7 @@ name: v3-stats
 on:
   schedule:
     # Every 15 minutes, off the busy :00/:15/:30/:45 marks (GitHub delays or drops scheduled runs at peak times).
-    - cron: "7,22,37,52 * * * *"
+    - cron: "8,23,38,53 * * * *"
   workflow_dispatch:
 
 permissions:
