@@ -5,7 +5,7 @@ Report privately through GitHub: open the Security tab of this repository and cl
 Please do not open public issues, pull requests or posts about a vulnerability before it is fixed.
 
 ## Scope
-The contracts listed in contracts/README.md and the site https://sonevibe.github.io/Lending/.
+The contracts listed in contracts/README.md (including the SoneVibe V3 contracts listed in README.md) and the site https://sonevibe.github.io/Lending/.
 
 ## How we review
 Every change goes through an internal security review and source verification on Sourcify before release.

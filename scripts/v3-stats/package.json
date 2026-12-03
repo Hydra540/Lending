@@ -5,7 +5,8 @@
   "type": "module",
   "engines": { "node": ">=20" },
   "scripts": {
-    "build": "node index.mjs"
+    "build": "node index.mjs",
+    "verify-deployment": "node verify-deployment.mjs"
   },
   "dependencies": {
     "ethers": "6.13.4"

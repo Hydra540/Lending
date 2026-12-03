@@ -1,0 +1,47 @@
+{
+  "name": "SoneVibe V3",
+  "chainId": 56,
+  "network": "BNB Smart Chain",
+  "explorer": "https://bscscan.com",
+  "source": {
+    "core": "Uniswap/v3-core v1.0.0 (e3589b192d0be27e100cd0daaf6c97204fdb1899), unmodified",
+    "periphery": "Uniswap/v3-periphery v1.3.0 (80f26c86c57b8a5e4b913f42844d4c8bd274d058), unmodified",
+    "path": "contracts/v3",
+    "compiler": "solc 0.7.6+commit.7338295f, evmVersion istanbul, bytecodeHash none",
+    "bytecodeCheck": "Runtime bytecode of every contract below matches the build in tools/v3-deployer/bytecode.json. Re-run: cd scripts/v3-stats && npm ci && npm run verify-deployment"
+  },
+  "contracts": {
+    "UniswapV3Factory": "0xE8F28c9702526A309EF7B74c3B9d7579861b5fe0",
+    "SwapRouter": "0xfb1c199B8C6F906F86961E9b6943edE918Bf454c",
+    "NonfungiblePositionManager": "0x15E861a0b6f6AD1646a3002cfA924D59b114663C",
+    "QuoterV2": "0x923dc2618Ba7ADe88f9e8CF41b9dF8ea581b3F94",
+    "NonfungibleTokenPositionDescriptor": "0xBC18B814b5230a2F25f4D4118E21F343510c83D3",
+    "NFTDescriptor": "0xFA86B4BFc333eB7aCCa21E1099f72628076756C3",
+    "WETH9": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c"
+  },
+  "factoryOwner": "0xDC75af658C86d79B0fda3Cf376CA5b16413b40FE",
+  "poolInitCodeHash": "0xe34f199b19b2b4f47f68442619d555527d244f78a3297ea89325f843f87b8b54",
+  "nativeCurrencyLabel": "BNB",
+  "feeTiers": [
+    { "fee": 500, "tickSpacing": 10 },
+    { "fee": 3000, "tickSpacing": 60 },
+    { "fee": 10000, "tickSpacing": 200 }
+  ],
+  "pools": [
+    {
+      "address": "0x4d6D27e419181d384BB56D884E917eda1E5aCD6E",
+      "token0": { "symbol": "USDT", "address": "0x55d398326f99059fF775485246999027B3197955", "decimals": 18 },
+      "token1": { "symbol": "WBNB", "address": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c", "decimals": 18 },
+      "fee": 500
+    }
+  ],
+  "abi": {
+    "UniswapV3Factory": "https://sonevibe.github.io/Lending/abi/v3/factory.json",
+    "UniswapV3Pool": "https://sonevibe.github.io/Lending/abi/v3/pool.json",
+    "SwapRouter": "https://sonevibe.github.io/Lending/abi/v3/swapRouter.json",
+    "NonfungiblePositionManager": "https://sonevibe.github.io/Lending/abi/v3/nonfungiblePositionManager.json",
+    "QuoterV2": "https://sonevibe.github.io/Lending/abi/v3/quoterV2.json",
+    "WETH9": "https://sonevibe.github.io/Lending/abi/v3/wbnb.json"
+  },
+  "note": "The ABIs are the subset used by https://sonevibe.github.io/Lending/v3.html. Full ABIs come from the sources in contracts/v3."
+}
