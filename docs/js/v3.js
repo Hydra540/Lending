@@ -79,6 +79,21 @@
     "function token0() view returns (address)"
   ];
 
+  // Multicall3 (same bytecode on every chain). Used only for read batching, and only after its
+  // runtime bytecode hash matches; otherwise every read falls back to individual calls.
+  const MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
+  const MULTICALL3_CODEHASH = "0xd5c15df687b16f2ff992fc8d767b4216323184a2bbc6ee2f9c398c318e770891";
+  const MC3_ABI = ["function aggregate3((address target, bool allowFailure, bytes callData)[] calls) payable returns ((bool success, bytes returnData)[] returnData)"];
+  // Intermediate tokens tried for two-hop routes.
+  const ROUTE_BASES = [
+    "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c", // WBNB
+    "0x55d398326f99059fF775485246999027B3197955"  // USDT
+  ];
+  const QUOTE_REFRESH_MS = 12000;
+  const SETTINGS_KEY = "V3_SETTINGS";
+  const IMPORTED_KEY = "V3_IMPORTED_TOKENS";
+  const RECENT_KEY = "V3_RECENT_TX";
+
   const KIND_KEY = "V3_WALLET_KIND";
   const MIN_TICK = -887272;
   const MAX_TICK = 887272;
@@ -98,10 +113,16 @@
     "function liquidity() view returns (uint128)"
   ];
   const QUOTER_ABI = [
-    "function quoteExactInputSingle((address tokenIn, address tokenOut, uint256 amountIn, uint24 fee, uint160 sqrtPriceLimitX96) params) returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate)"
+    "function quoteExactInputSingle((address tokenIn, address tokenOut, uint256 amountIn, uint24 fee, uint160 sqrtPriceLimitX96) params) returns (uint256 amountOut, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate)",
+    "function quoteExactOutputSingle((address tokenIn, address tokenOut, uint256 amount, uint24 fee, uint160 sqrtPriceLimitX96) params) returns (uint256 amountIn, uint160 sqrtPriceX96After, uint32 initializedTicksCrossed, uint256 gasEstimate)",
+    "function quoteExactInput(bytes path, uint256 amountIn) returns (uint256 amountOut, uint160[] sqrtPriceX96AfterList, uint32[] initializedTicksCrossedList, uint256 gasEstimate)",
+    "function quoteExactOutput(bytes path, uint256 amountOut) returns (uint256 amountIn, uint160[] sqrtPriceX96AfterList, uint32[] initializedTicksCrossedList, uint256 gasEstimate)"
   ];
   const ROUTER_ABI = [
     "function exactInputSingle((address tokenIn, address tokenOut, uint24 fee, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum, uint160 sqrtPriceLimitX96) params) payable returns (uint256 amountOut)",
+    "function exactInput((bytes path, address recipient, uint256 deadline, uint256 amountIn, uint256 amountOutMinimum) params) payable returns (uint256 amountOut)",
+    "function exactOutputSingle((address tokenIn, address tokenOut, uint24 fee, address recipient, uint256 deadline, uint256 amountOut, uint256 amountInMaximum, uint160 sqrtPriceLimitX96) params) payable returns (uint256 amountIn)",
+    "function exactOutput((bytes path, address recipient, uint256 deadline, uint256 amountOut, uint256 amountInMaximum) params) payable returns (uint256 amountIn)",
     "function multicall(bytes[] data) payable returns (bytes[] results)",
     "function unwrapWETH9(uint256 amountMinimum, address recipient) payable",
     "function refundETH() payable"
@@ -198,7 +219,12 @@
     reviewWait: null,
     slipAuto: true,
     quoting: false,
-    quoteError: null
+    quoteError: null,
+    swapMode: "in",
+    mc3: false,
+    quotedAt: 0,
+    txTitle: "",
+    poolsLoaded: false
   };
 
   const $ = (id) => document.getElementById(id);
@@ -292,6 +318,11 @@
     const el = $(id);
     if (!el) return;
     statusToast(text, hash);
+    if (hash && /pending/i.test(String(text || ""))) {
+      const msg = String(text);
+      const fallback = { swapStatus: "Swap", mintStatus: "Add liquidity", positionStatus: "Position update" }[id] || "Transaction";
+      trackTx(hash, /^Approv/i.test(msg) ? msg.replace(/\s*—\s*pending…?/i, "") : (state.txTitle || fallback));
+    }
     el.textContent = text || "";
     if (hash) {
       el.appendChild(document.createTextNode(" "));
@@ -1044,6 +1075,14 @@
       }
       banner.appendChild(strong);
       banner.appendChild(span);
+      if (state.mathOk && !state.verifyingContracts && (state.verifyError || !state.rpc)) {
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.className = "btn-ghost v3-retry";
+        retry.textContent = "Retry";
+        retry.onclick = () => startData();
+        banner.appendChild(retry);
+      }
     }
     const wrong = !!(state.user && state.chainId !== V3_CONFIG.chainId);
     $("chainBanner").hidden = !wrong;
@@ -1093,6 +1132,7 @@
     } catch (error) {
       setStatus("swapStatus", "Token list did not load. Paste a token address.");
     }
+    restoreImported();
     const usdt = state.tokens.find((token) => !token.native && token.address.toLowerCase() === REFERENCE_PAIR.tokenA.toLowerCase());
     if (!state.tokenOut) {
       state.tokenOut = usdt || state.tokens.find((token) => !token.native) || null;
@@ -1315,6 +1355,7 @@
       button.onclick = () => {
         if (!state.tokens.some((item) => !item.native && item.address.toLowerCase() === token.address.toLowerCase())) {
           state.tokens.push(token);
+          saveImported();
         }
         chooseToken(token);
       };
@@ -1351,6 +1392,7 @@
     refreshBalances();
     scheduleQuote();
     scheduleMintPreview();
+    syncDeepLink();
   }
 
   function updatePriceLabels() {
@@ -1497,6 +1539,7 @@
       state.feeAuto = true;
       renderFees();
       scheduleQuote();
+      syncDeepLink();
     }));
     state.fees.forEach((tier) => {
       const best = state.feeAuto && state.fee === tier.fee && state.quotedOut != null && !isWrap() ? "best" : "";
@@ -1505,6 +1548,7 @@
         state.fee = tier.fee;
         renderFees();
         scheduleQuote();
+        syncDeepLink();
       }, best));
     });
     if (state.fee != null && !isWrap()) {
@@ -1517,7 +1561,12 @@
     row.textContent = "";
     state.fees.forEach((tier) => {
       const info = state.mintFeeInfo && state.mintFeeInfo[tier.fee];
-      const tag = info ? (info.exists ? (info.liquidity > 0n ? "active" : "no liquidity") : "new") : "";
+      let tag = "";
+      if (info) {
+        if (!info.exists) tag = "Not created";
+        else if (info.liquidity === 0n) tag = "No liquidity";
+        else tag = info.tvlUsd != null ? "TVL " + approxUsd(info.tvlUsd) : "Active";
+      }
       row.appendChild(feeButton(tier.label, state.mintFee === tier.fee, () => {
         if (state.mintFee === tier.fee) return;
         state.mintFee = tier.fee;
@@ -1539,6 +1588,118 @@
     return (nativeIn && outAddr.toLowerCase() === weth) || (nativeOut && inAddr.toLowerCase() === weth);
   }
 
+  // ---------------------------------------------------------------------------
+  // Batched reads. Multicall3 only after its bytecode hash is verified; any
+  // failure falls back to individual eth_calls. A failed read returns null,
+  // never a made-up value.
+  // ---------------------------------------------------------------------------
+  async function verifyMulticall() {
+    state.mc3 = false;
+    if (!state.rpc) return;
+    try {
+      const code = await withTimeout(state.rpc.getCode(MULTICALL3), RPC_TIMEOUT_MS, "Multicall3 check timed out.");
+      state.mc3 = !!code && code !== "0x" && ethers.keccak256(code) === MULTICALL3_CODEHASH;
+    } catch (error) {
+      state.mc3 = false;
+    }
+  }
+
+  // calls: [{ target, iface, fn, args }] -> decoded results (or null per failed call).
+  async function batchRead(calls) {
+    if (!calls.length) return [];
+    if (state.mc3) {
+      try {
+        const mc = new ethers.Contract(MULTICALL3, MC3_ABI, state.rpc);
+        const out = [];
+        for (let i = 0; i < calls.length; i += 120) {
+          const chunk = calls.slice(i, i + 120);
+          const res = await withTimeout(mc.aggregate3.staticCall(chunk.map((c) => ({
+            target: c.target, allowFailure: true, callData: c.iface.encodeFunctionData(c.fn, c.args)
+          }))), RPC_TIMEOUT_MS, "Batch read timed out.");
+          chunk.forEach((c, j) => {
+            const item = res[j];
+            if (!item || !item.success || item.returnData === "0x") { out.push(null); return; }
+            try { out.push(c.iface.decodeFunctionResult(c.fn, item.returnData)); } catch (error) { out.push(null); }
+          });
+        }
+        return out;
+      } catch (error) {
+        // Fall through to individual calls.
+      }
+    }
+    const out = new Array(calls.length).fill(null);
+    for (let i = 0; i < calls.length; i += 8) {
+      await Promise.all(calls.slice(i, i + 8).map(async (c, j) => {
+        try {
+          const data = await withTimeout(state.rpc.call({ to: c.target, data: c.iface.encodeFunctionData(c.fn, c.args) }), RPC_TIMEOUT_MS, "Read timed out.");
+          out[i + j] = c.iface.decodeFunctionResult(c.fn, data);
+        } catch (error) {
+          out[i + j] = null;
+        }
+      }));
+    }
+    return out;
+  }
+
+  let ifaceCache = null;
+  function ifaces() {
+    if (!ifaceCache) {
+      ifaceCache = {
+        factory: new ethers.Interface(FACTORY_ABI),
+        pool: new ethers.Interface(POOL_ABI),
+        erc20: new ethers.Interface(ERC20_ABI)
+      };
+    }
+    return ifaceCache;
+  }
+  // A pool address never changes once created, so found addresses are cached for the session.
+  const poolAddrCache = new Map();
+
+  function poolKey(a, b, fee) {
+    const x = a.toLowerCase();
+    const y = b.toLowerCase();
+    return (x < y ? x + y : y + x) + ":" + fee;
+  }
+
+  // reqs: [{ a, b, fee }] -> [{ address, sqrtPrice, tick, liquidity } | null]. Pool state is always read live.
+  async function poolStates(reqs) {
+    const result = new Array(reqs.length).fill(null);
+    const lookups = [];
+    reqs.forEach((r, i) => {
+      if (!state.spacing[r.fee] || state.spacing[r.fee] <= 0) return;
+      const hit = poolAddrCache.get(poolKey(r.a, r.b, r.fee));
+      if (hit && (hit.address || Date.now() - hit.at < 60000)) return;
+      lookups.push(i);
+    });
+    if (lookups.length) {
+      const found = await batchRead(lookups.map((i) => ({
+        target: V3_CONFIG.UniswapV3Factory, iface: ifaces().factory, fn: "getPool", args: [reqs[i].a, reqs[i].b, reqs[i].fee]
+      })));
+      lookups.forEach((i, j) => {
+        if (!found[j]) return;
+        const addr = found[j][0];
+        poolAddrCache.set(poolKey(reqs[i].a, reqs[i].b, reqs[i].fee), { address: isSet(addr) ? ethers.getAddress(addr) : null, at: Date.now() });
+      });
+    }
+    const live = [];
+    reqs.forEach((r, i) => {
+      const hit = poolAddrCache.get(poolKey(r.a, r.b, r.fee));
+      if (hit && hit.address) live.push({ i, address: hit.address });
+    });
+    if (!live.length) return result;
+    const reads = await batchRead(live.flatMap((item) => [
+      { target: item.address, iface: ifaces().pool, fn: "slot0", args: [] },
+      { target: item.address, iface: ifaces().pool, fn: "liquidity", args: [] }
+    ]));
+    live.forEach((item, j) => {
+      const slot0 = reads[2 * j];
+      const liq = reads[2 * j + 1];
+      if (!slot0 || !liq) return;
+      result[item.i] = { address: item.address, sqrtPrice: BigInt(slot0[0]), tick: Number(slot0[1]), liquidity: BigInt(liq[0]) };
+    });
+    return result;
+  }
+
   async function poolAt(tokenA, tokenB, fee) {
     if (!state.spacing[fee] || state.spacing[fee] <= 0) return null;
     const addr = await withTimeout(factory().getPool(tokenA, tokenB, fee), RPC_TIMEOUT_MS, "Pool lookup timed out.");
@@ -1552,58 +1713,133 @@
     return { address: ethers.getAddress(addr), sqrtPrice: slot0[0], tick: Number(slot0[1]), liquidity: BigInt(liq) };
   }
 
-  async function quoteWithPool(tokenIn, tokenOut, amountIn, fee) {
-    if (!state.spacing[fee] || state.spacing[fee] <= 0) {
-      throw new Error("This fee tier is not enabled on the factory.");
-    }
-    const pool = await poolAt(tokenIn, tokenOut, fee);
-    if (!pool || pool.liquidity === 0n) {
-      const error = new Error("No liquidity in the " + feeLabel(fee) + " pool for this pair yet.");
-      error.code = "NO_POOL";
-      throw error;
-    }
+  // ---------------------------------------------------------------------------
+  // Routing. Direct pools on every enabled tier, plus two-hop routes through
+  // WBNB or USDT when the fee tier is on Auto. Every candidate is quoted by
+  // QuoterV2; the best output (exact input) or smallest input (exact output) wins.
+  // ---------------------------------------------------------------------------
+  function encodePath(tokens, fees) {
+    const types = [];
+    const values = [];
+    tokens.forEach((token, i) => {
+      types.push("address");
+      values.push(token);
+      if (i < fees.length) {
+        types.push("uint24");
+        values.push(fees[i]);
+      }
+    });
+    return ethers.solidityPacked(types, values);
+  }
+
+  function routeTokens(route) {
+    return [route.hops[0].tokenIn].concat(route.hops.map((hop) => hop.tokenOut));
+  }
+
+  function routeFees(route) {
+    return route.hops.map((hop) => hop.fee);
+  }
+
+  function noRouteError(fee) {
+    const error = new Error(fee != null
+      ? "No liquidity in the " + feeLabel(fee) + " pool for this pair yet."
+      : "No SoneVibe V3 route with liquidity for this pair yet.");
+    error.code = "NO_POOL";
+    return error;
+  }
+
+  async function quoteRoute(route, amount, exactOut) {
     const quoter = new ethers.Contract(V3_CONFIG.QuoterV2, QUOTER_ABI, state.rpc);
-    const result = await withTimeout(
-      quoter.quoteExactInputSingle.staticCall(
-        [tokenIn, tokenOut, amountIn, fee, 0]
-      ),
-      RPC_TIMEOUT_MS,
-      "Quote timed out."
-    );
-    return { amountOut: result[0], pool, fee };
+    const hops = route.hops;
+    let res;
+    if (hops.length === 1) {
+      const h = hops[0];
+      res = exactOut
+        ? await quoter.quoteExactOutputSingle.staticCall([h.tokenIn, h.tokenOut, amount, h.fee, 0])
+        : await quoter.quoteExactInputSingle.staticCall([h.tokenIn, h.tokenOut, amount, h.fee, 0]);
+    } else {
+      const tokens = routeTokens(route);
+      const fees = routeFees(route);
+      res = exactOut
+        ? await quoter.quoteExactOutput.staticCall(encodePath(tokens.slice().reverse(), fees.slice().reverse()), amount)
+        : await quoter.quoteExactInput.staticCall(encodePath(tokens, fees), amount);
+    }
+    const other = BigInt(res[0]);
+    return {
+      hops,
+      exactOut,
+      amountIn: exactOut ? other : amount,
+      amountOut: exactOut ? amount : other,
+      gasEstimate: BigInt(res[3]),
+      fee: hops[0].fee
+    };
   }
 
-  async function quoteExact(tokenIn, tokenOut, amountIn, fee) {
-    return (await quoteWithPool(tokenIn, tokenOut, amountIn, fee)).amountOut;
-  }
-
-  // Quotes every enabled tier that has a pool with liquidity and keeps the largest output.
-  async function bestQuote(tokenIn, tokenOut, amountIn) {
-    const results = await Promise.all(state.fees.map((tier) => (
-      quoteWithPool(tokenIn, tokenOut, amountIn, tier.fee).catch(() => null)
+  // tokenIn/tokenOut are route addresses (WBNB for native BNB). feeOnly limits to one direct tier.
+  async function findRoute(tokenIn, tokenOut, amount, exactOut, feeOnly) {
+    const tiers = feeOnly != null ? [feeOnly] : state.fees.map((t) => t.fee);
+    const candidates = tiers.map((fee) => [{ tokenIn, tokenOut, fee }]);
+    if (feeOnly == null) {
+      ROUTE_BASES.forEach((mid) => {
+        if (mid.toLowerCase() === tokenIn.toLowerCase() || mid.toLowerCase() === tokenOut.toLowerCase()) return;
+        tiers.forEach((f1) => tiers.forEach((f2) => {
+          candidates.push([{ tokenIn, tokenOut: mid, fee: f1 }, { tokenIn: mid, tokenOut, fee: f2 }]);
+        }));
+      });
+    }
+    const legs = [];
+    const legIndex = new Map();
+    candidates.forEach((hops) => hops.forEach((h) => {
+      const key = poolKey(h.tokenIn, h.tokenOut, h.fee);
+      if (!legIndex.has(key)) {
+        legIndex.set(key, legs.length);
+        legs.push({ a: h.tokenIn, b: h.tokenOut, fee: h.fee });
+      }
+    }));
+    const pools = await withTimeout(poolStates(legs), RPC_TIMEOUT_MS * 2, "Pool lookup timed out.");
+    const usable = [];
+    candidates.forEach((hops) => {
+      const filled = hops.map((h) => Object.assign({}, h, { pool: pools[legIndex.get(poolKey(h.tokenIn, h.tokenOut, h.fee))] }));
+      if (filled.every((h) => h.pool && h.pool.sqrtPrice > 0n && h.pool.liquidity > 0n)) usable.push({ hops: filled });
+    });
+    if (!usable.length) throw noRouteError(feeOnly);
+    const quotes = await Promise.all(usable.map((route) => (
+      withTimeout(quoteRoute(route, amount, exactOut), RPC_TIMEOUT_MS, "Quote timed out.").catch(() => null)
     )));
     let best = null;
-    results.forEach((item) => {
-      if (item && (!best || item.amountOut > best.amountOut)) best = item;
+    quotes.forEach((q) => {
+      if (!q) return;
+      if (exactOut ? q.amountIn === 0n : q.amountOut === 0n) return;
+      if (!best) { best = q; return; }
+      const better = exactOut ? q.amountIn < best.amountIn : q.amountOut > best.amountOut;
+      const tie = exactOut ? q.amountIn === best.amountIn : q.amountOut === best.amountOut;
+      if (better || (tie && q.hops.length < best.hops.length)) best = q;
     });
-    if (!best) {
-      const error = new Error("No SoneVibe V3 pool with liquidity for this pair yet.");
-      error.code = "NO_POOL";
-      throw error;
-    }
+    if (!best) throw noRouteError(feeOnly);
+    best.pool = best.hops[0].pool;
+    best.candidates = usable.length;
     return best;
   }
 
-  // Price impact in parts per million: pool slot0 mid price (after the LP fee) versus the QuoterV2 output.
-  function priceImpactPpm(tokenIn, tokenOut, amountIn, quote) {
-    const sqrt = quote.pool ? quote.pool.sqrtPrice : 0n;
-    if (!sqrt) return null;
-    const inAfterFee = amountIn * (1000000n - BigInt(quote.fee)) / 1000000n;
-    const zeroForOne = tokenIn.toLowerCase() < tokenOut.toLowerCase();
-    const ideal = zeroForOne ? (inAfterFee * sqrt * sqrt) >> 192n : (inAfterFee << 192n) / (sqrt * sqrt);
-    if (ideal === 0n) return null;
-    if (quote.amountOut >= ideal) return 0n;
-    return (ideal - quote.amountOut) * 1000000n / ideal;
+  // Price impact in parts per million: the quoted input pushed through every hop at the pool's
+  // slot0 mid price (after each LP fee), versus the QuoterV2 output. Same rule for exact output.
+  function routeImpactPpm(route) {
+    if (!route || !route.hops || !route.amountIn) return null;
+    let amount = route.amountIn;
+    for (const hop of route.hops) {
+      const sqrt = hop.pool ? hop.pool.sqrtPrice : 0n;
+      if (!sqrt) return null;
+      amount = amount * (1000000n - BigInt(hop.fee)) / 1000000n;
+      const zeroForOne = hop.tokenIn.toLowerCase() < hop.tokenOut.toLowerCase();
+      amount = zeroForOne ? (amount * sqrt * sqrt) >> 192n : (amount << 192n) / (sqrt * sqrt);
+    }
+    if (amount === 0n) return null;
+    if (route.amountOut >= amount) return 0n;
+    return (amount - route.amountOut) * 1000000n / amount;
+  }
+
+  async function quoteExact(tokenIn, tokenOut, amountIn, fee) {
+    return (await findRoute(tokenIn, tokenOut, amountIn, false, fee)).amountOut;
   }
 
   function formatPpm(ppm) {
@@ -1612,19 +1848,19 @@
     return (Number(ppm) / 10000).toFixed(2) + "%";
   }
 
-  function renderRate() {
-    const el = $("rateDisplay");
-    const q = state.lastQuote;
-    if (!q || q.amountOut === 0n || q.amountIn === 0n) {
-      el.textContent = "—";
-      return;
-    }
+  function rateText(q, flipUser) {
+    if (!q || !q.amountOut || !q.amountIn) return "";
     let flip = quotePriority(q.tokenIn) > quotePriority(q.tokenOut);
-    if (state.rateFlip) flip = !flip;
+    if (flipUser) flip = !flip;
     const base = flip ? { token: q.tokenOut, amount: q.amountOut } : { token: q.tokenIn, amount: q.amountIn };
     const other = flip ? { token: q.tokenIn, amount: q.amountIn } : { token: q.tokenOut, amount: q.amountOut };
     const rate = fmtFloat(toFloat(other.amount, other.token.decimals) / toFloat(base.amount, base.token.decimals));
-    el.textContent = "1 " + base.token.symbol + " = " + rate + " " + other.token.symbol + " ⇄";
+    return "1 " + base.token.symbol + " = " + rate + " " + other.token.symbol;
+  }
+
+  function renderRate() {
+    const text = rateText(state.lastQuote, state.rateFlip);
+    $("rateDisplay").textContent = text ? text + " ⇄" : "—";
   }
 
   function renderImpact() {
@@ -1650,6 +1886,37 @@
       : "High price impact (" + formatPpm(ppm) + "). Consider a smaller amount.";
   }
 
+  function symbolForAddress(address) {
+    if (!address) return "?";
+    if (isWethAddress(address)) return "WBNB";
+    const hit = state.tokens.find((t) => !t.native && t.address && t.address.toLowerCase() === address.toLowerCase());
+    return hit ? hit.symbol : shortAddr(address);
+  }
+
+  // Route as DOM nodes: "BNB → USDT · 0.05% · pool link", or two hops "A → WBNB → B · 0.05% + 0.3%".
+  function routeNodes(route) {
+    const frag = document.createDocumentFragment();
+    if (!route || !route.hops || !route.hops.length) return frag;
+    const symbols = routeTokens(route).map(symbolForAddress);
+    symbols[0] = state.tokenIn ? state.tokenIn.symbol : symbols[0];
+    symbols[symbols.length - 1] = state.tokenOut ? state.tokenOut.symbol : symbols[symbols.length - 1];
+    frag.appendChild(document.createTextNode(
+      symbols.join(" → ") + " · " + routeFees(route).map(feeLabel).join(" + ") + " · "
+    ));
+    route.hops.forEach((hop, i) => {
+      if (!hop.pool) return;
+      if (i > 0) frag.appendChild(document.createTextNode(" "));
+      const link = document.createElement("a");
+      link.href = V3_CONFIG.explorer + "/address/" + hop.pool.address;
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = route.hops.length > 1 ? "Pool " + (i + 1) + " ↗" : "Pool ↗";
+      link.title = "Pool " + hop.pool.address + " on BscScan";
+      frag.appendChild(link);
+    });
+    return frag;
+  }
+
   function renderRoute(quote) {
     const el = $("routeDisplay");
     el.textContent = "";
@@ -1661,16 +1928,7 @@
       el.textContent = state.tokenIn.native ? "Wrap BNB → WBNB (1:1, no fee)" : "Unwrap WBNB → BNB (1:1, no fee)";
       return;
     }
-    el.appendChild(document.createTextNode(
-      state.tokenIn.symbol + " → " + state.tokenOut.symbol + " · SoneVibe V3 " + feeLabel(quote.fee) + " · "
-    ));
-    const link = document.createElement("a");
-    link.href = V3_CONFIG.explorer + "/address/" + quote.pool.address;
-    link.target = "_blank";
-    link.rel = "noopener";
-    link.textContent = quote.pool.address.slice(0, 6) + "…" + quote.pool.address.slice(-4);
-    link.title = "Pool " + quote.pool.address + " on BscScan";
-    el.appendChild(link);
+    el.appendChild(routeNodes(quote));
   }
 
   // Pool TVL = the pool contract's own token balances (token0/token1 balanceOf), read live from the chain.
@@ -1923,36 +2181,6 @@
     fillTvl(el, row, target, state.tokenIn, state.tokenOut);
   }
 
-  let quoteTimer = 0;
-  function scheduleQuote() {
-    clearTimeout(quoteTimer);
-    quoteTimer = setTimeout(runQuote, 300);
-  }
-
-  function resetQuoteView() {
-    state.quotedOut = null;
-    state.lastQuote = null;
-    state.swapPool = null;
-    state.impactPpm = null;
-    state.needsApproval = false;
-    state.quoteError = null;
-    $("amountOut").value = "";
-    $("minReceivedDisplay").textContent = "—";
-    setUsd($("usdOut"), null, null);
-    $("usdImpact").textContent = "";
-    renderRate();
-    renderImpact();
-    renderRoute(null);
-  }
-
-  function setAmountOut(amount) {
-    const el = $("amountOut");
-    const full = amount === 0n ? "0" : trimUnits(amount, state.tokenOut.decimals);
-    el.value = amount === 0n ? "0" : shortUnits(amount, state.tokenOut.decimals);
-    el.dataset.full = full;
-    el.title = full + " " + state.tokenOut.symbol;
-  }
-
   async function renderSwapUsd(amountIn, amountOut) {
     const [vin, vout] = await Promise.all([
       setUsd($("usdIn"), state.tokenIn, amountIn),
@@ -1971,9 +2199,135 @@
     }
   }
 
-  async function runQuote() {
+  let quoteTimer = 0;
+  function scheduleQuote() {
+    clearTimeout(quoteTimer);
+    quoteTimer = setTimeout(runQuote, 300);
+  }
+
+  function exactOutMode() {
+    return state.swapMode === "out";
+  }
+
+  function syncExactTags() {
+    const out = exactOutMode();
+    $("exactInTag").hidden = out;
+    $("exactOutTag").hidden = !out;
+    $("limitLabel").textContent = out ? "Maximum sent" : "Minimum received";
+  }
+
+  // Clears the computed side only; the field the user typed in is kept.
+  function resetQuoteView() {
+    state.quotedOut = null;
+    state.quotedIn = null;
+    state.lastQuote = null;
+    state.trade = null;
+    state.swapPool = null;
+    state.impactPpm = null;
+    state.needsApproval = false;
+    state.quoteError = null;
+    if (exactOutMode()) {
+      $("amountIn").value = "";
+      setUsd($("usdIn"), null, null);
+    } else {
+      $("amountOut").value = "";
+      setUsd($("usdOut"), null, null);
+    }
+    $("minReceivedDisplay").textContent = "—";
+    $("usdImpact").textContent = "";
+    syncExactTags();
+    renderRate();
+    renderImpact();
+    renderRoute(null);
+  }
+
+  function setAmountField(id, token, amount) {
+    const el = $(id);
+    const full = amount === 0n ? "0" : trimUnits(amount, token.decimals);
+    el.value = amount === 0n ? "0" : shortUnits(amount, token.decimals);
+    el.dataset.full = full;
+    el.title = full + " " + token.symbol;
+  }
+
+  function setAmountOut(amount) {
+    setAmountField("amountOut", state.tokenOut, amount);
+  }
+
+  // The amount the user typed, in the typed token's units.
+  function typedAmount() {
+    if (!state.tokenIn || !state.tokenOut) return null;
+    if (exactOutMode()) return parseAmount($("amountOut").value, state.tokenOut.decimals);
+    return parseAmount($("amountIn").value, state.tokenIn.decimals);
+  }
+
+  function maxInWithSlippage(amountIn, bps) {
+    return (amountIn * (10000n + bps) + 9999n) / 10000n;
+  }
+
+  // Quotes the current form. Returns a trade with the slippage limit, or throws.
+  async function computeTrade() {
+    const exactOut = exactOutMode();
+    const amount = typedAmount();
+    if (amount == null || amount === 0n) throw new Error("Enter an amount.");
+    const bps = readSlippageBps();
+    if (isWrap()) {
+      return { wrap: true, exactOut, amountIn: amount, amountOut: amount, limit: amount, impactPpm: 0n, route: null, bps };
+    }
+    const inAddr = routeAddress(state.tokenIn);
+    const outAddr = routeAddress(state.tokenOut);
+    const route = await findRoute(inAddr, outAddr, amount, exactOut, state.feeAuto ? null : state.fee);
+    return {
+      wrap: false,
+      exactOut,
+      amountIn: route.amountIn,
+      amountOut: route.amountOut,
+      limit: exactOut ? maxInWithSlippage(route.amountIn, bps) : applySlippage(route.amountOut, bps),
+      impactPpm: routeImpactPpm(route),
+      route,
+      bps
+    };
+  }
+
+  // Amount the wallet must hold / approve for this trade.
+  function tradeSpend(trade) {
+    return trade.exactOut && !trade.wrap ? trade.limit : trade.amountIn;
+  }
+
+  function limitText(trade) {
+    const token = trade.exactOut ? state.tokenIn : state.tokenOut;
+    return fmtAmount(trade.limit, token.decimals, 6) + " " + displaySymbol(token);
+  }
+
+  function applyTradeView(trade) {
+    state.trade = trade;
+    state.quotedIn = trade.amountIn;
+    state.quotedOut = trade.amountOut;
+    state.impactPpm = trade.impactPpm;
+    state.quotedAt = Date.now();
+    if (trade.route) {
+      state.fee = trade.route.fee;
+      state.swapPool = trade.route.hops.length === 1 ? trade.route.pool : null;
+    }
+    state.lastQuote = { amountIn: trade.amountIn, amountOut: trade.amountOut, tokenIn: state.tokenIn, tokenOut: state.tokenOut, quote: trade.route };
+    if (trade.exactOut) setAmountField("amountIn", state.tokenIn, trade.amountIn);
+    else setAmountOut(trade.amountOut);
+    renderSwapUsd(trade.amountIn, trade.amountOut);
+    syncExactTags();
+    $("minReceivedDisplay").textContent = limitText(trade);
+    renderRate();
+    renderImpact();
+    renderRoute(trade.wrap ? {} : trade.route);
+    refreshSwapTvl(state.swapPool);
+    renderFees();
+    if (trade.route && trade.route.hops.length > 1) {
+      $("feeChosen").textContent = "Auto · " + routeFees(trade.route).map(feeLabel).join(" + ");
+    }
+  }
+
+  async function runQuote(opts) {
+    const silent = !!(opts && opts.silent);
     const seq = ++state.quoteSeq;
-    resetQuoteView();
+    if (!silent) resetQuoteView();
     state.quoting = false;
     if (!contractsReady() || !state.rpc || !state.tokenIn || !state.tokenOut || state.fee == null) {
       renderFees();
@@ -1986,73 +2340,68 @@
       syncButtons();
       return;
     }
-    const amountIn = parseAmount($("amountIn").value, state.tokenIn.decimals);
-    setUsd($("usdIn"), state.tokenIn, amountIn);
-    if (amountIn == null) {
+    const amount = typedAmount();
+    if (exactOutMode()) setUsd($("usdOut"), state.tokenOut, amount);
+    else setUsd($("usdIn"), state.tokenIn, amount);
+    if (amount == null) {
       setStatus("swapStatus", "Enter a valid amount.");
       syncButtons();
       return;
     }
-    if (amountIn === 0n) {
+    if (amount === 0n) {
       setStatus("swapStatus", "");
       refreshSwapTvl(null);
       renderFees();
       syncButtons();
       return;
     }
-    state.quoting = true;
-    syncButtons();
+    if (!silent) {
+      state.quoting = true;
+      syncButtons();
+    }
+    $("quoteClock").classList.add("is-loading");
     try {
-      const inAddr = routeAddress(state.tokenIn);
-      const outAddr = routeAddress(state.tokenOut);
-      let quote;
-      if (isWrap()) quote = { amountOut: amountIn, pool: null, fee: null };
-      else if (state.feeAuto) quote = await bestQuote(inAddr, outAddr, amountIn);
-      else quote = await quoteWithPool(inAddr, outAddr, amountIn, state.fee);
+      const trade = await computeTrade();
       if (seq !== state.quoteSeq) return;
-      const amountOut = quote.amountOut;
-      if (isWrap()) {
-        state.impactPpm = 0n;
-      } else {
-        state.fee = quote.fee;
-        state.swapPool = quote.pool;
-        state.impactPpm = priceImpactPpm(inAddr, outAddr, amountIn, quote);
-      }
-      state.quotedOut = amountOut;
       state.quoting = false;
-      state.lastQuote = { amountIn, amountOut, tokenIn: state.tokenIn, tokenOut: state.tokenOut, quote };
-      renderSwapUsd(amountIn, amountOut);
-      setAmountOut(amountOut);
-      const bps = readSlippageBps();
-      const minimum = isWrap() ? amountOut : applySlippage(amountOut, bps);
-      $("minReceivedDisplay").textContent = shortUnits(minimum, state.tokenOut.decimals) + " " + state.tokenOut.symbol;
-      renderRate();
-      renderImpact();
-      renderRoute(quote);
-      refreshSwapTvl(quote.pool);
-      renderFees();
+      applyTradeView(trade);
       state.needsApproval = false;
-      if (state.user && !isWrap() && !state.tokenIn.native && amountOut > 0n) {
+      const spend = tradeSpend(trade);
+      if (state.user && !trade.wrap && !state.tokenIn.native && trade.amountOut > 0n) {
         try {
           const erc20 = new ethers.Contract(state.tokenIn.address, ERC20_ABI, state.rpc);
           const current = await erc20.allowance(state.user, V3_CONFIG.SwapRouter);
           if (seq !== state.quoteSeq) return;
-          state.needsApproval = current < amountIn;
+          state.needsApproval = current < spend;
         } catch (error) {
           state.needsApproval = false;
         }
       }
-      setStatus("swapStatus", amountOut === 0n ? "The quote is zero." : "");
+      setStatus("swapStatus", trade.amountOut === 0n ? "The quote is zero." : "");
     } catch (error) {
       if (seq !== state.quoteSeq) return;
+      if (silent) resetQuoteView();
       state.quoting = false;
       state.quoteError = explain(error);
-      $("amountOut").value = "";
       fillTvl($("tvlDisplay"), $("tvlRow"), null);
       renderFees();
       setStatus("swapStatus", explain(error));
+    } finally {
+      if (seq === state.quoteSeq) $("quoteClock").classList.remove("is-loading");
     }
     syncButtons();
+  }
+
+  // Quotes refresh every QUOTE_REFRESH_MS while the swap tab is visible and nothing else is going on.
+  function quoteTicker() {
+    const clock = $("quoteClock");
+    const active = !!state.trade && !state.trade.wrap && !$("panelSwap").hidden;
+    clock.hidden = !active;
+    if (!active) return;
+    const left = Math.max(0, QUOTE_REFRESH_MS - (Date.now() - state.quotedAt));
+    clock.style.setProperty("--p", String(Math.round((1 - left / QUOTE_REFRESH_MS) * 100)));
+    const blocked = state.busy || state.quoting || document.hidden || document.querySelector(".modal-overlay.open");
+    if (left === 0 && !blocked) runQuote({ silent: true });
   }
 
   // Updates every slippage display and returns the active value, e.g. "0.5%".
@@ -2101,6 +2450,7 @@
       state.slipAuto = true;
       $("slippageInput").value = String(V3_CONFIG.defaultSlippagePercent);
     }
+    saveSettings();
     slippageLabel();
     scheduleQuote();
     scheduleMintPreview();
@@ -2109,10 +2459,11 @@
   function swapButtonState() {
     if (!state.tokenIn || !state.tokenOut) return { label: "Select a token", enabled: false };
     if (sameToken(state.tokenIn, state.tokenOut)) return { label: "Select two different tokens", enabled: false };
-    const amountIn = parseAmount($("amountIn").value, state.tokenIn.decimals);
-    if (amountIn == null) return { label: "Enter a valid amount", enabled: false };
-    if (amountIn === 0n) return { label: "Enter an amount", enabled: false };
-    if (state.balances.in != null && amountIn > state.balances.in) {
+    const amount = typedAmount();
+    if (amount == null) return { label: "Enter a valid amount", enabled: false };
+    if (amount === 0n) return { label: "Enter an amount", enabled: false };
+    const spendNow = exactOutMode() ? state.quotedIn : amount;
+    if (state.balances.in != null && spendNow != null && spendNow > state.balances.in) {
       return { label: "Insufficient " + state.tokenIn.symbol + " balance", enabled: false };
     }
     if (state.fee == null && !isWrap()) return { label: "No enabled fee tier", enabled: false };
@@ -2123,7 +2474,7 @@
     if (isWrap()) return { label: state.tokenIn.native ? "Wrap BNB" : "Unwrap WBNB", enabled: true };
     if (state.needsApproval) return { label: "Approve " + state.tokenIn.symbol + " (exact) & swap", enabled: true };
     if (state.impactPpm != null && state.impactPpm >= IMPACT_DANGER_PPM) return { label: "Swap anyway", enabled: true };
-    return { label: "Swap", enabled: true };
+    return { label: "Review swap", enabled: true };
   }
 
   function syncButtons() {
@@ -2160,59 +2511,112 @@
 
   function closeReview(accepted) {
     $("reviewModal").classList.remove("open");
+    clearInterval(state.reviewTimer);
+    state.reviewTimer = 0;
     if (state.reviewWait) {
       const resolve = state.reviewWait;
       state.reviewWait = null;
-      resolve(accepted);
+      resolve(accepted ? state.reviewTrade : null);
     }
   }
 
-  // Shows every number the swap will use. Resolves true only on "Confirm".
-  function askReview(info) {
+  function paintReview(trade, needsApproval) {
     const tIn = state.tokenIn;
     const tOut = state.tokenOut;
-    const danger = state.impactPpm != null && state.impactPpm >= IMPACT_DANGER_PPM;
-    $("revInAmt").textContent = fmtAmount(info.amountIn, tIn.decimals, 8);
+    const danger = trade.impactPpm != null && trade.impactPpm >= IMPACT_DANGER_PPM;
+    $("revInAmt").textContent = fmtAmount(trade.amountIn, tIn.decimals, 8);
     $("revInSym").textContent = " " + tIn.symbol;
-    $("revOutAmt").textContent = fmtAmount(info.amountOut, tOut.decimals, 8);
+    $("revOutAmt").textContent = fmtAmount(trade.amountOut, tOut.decimals, 8);
     $("revOutSym").textContent = " " + tOut.symbol;
-    setUsd($("revInUsd"), tIn, info.amountIn);
-    setUsd($("revOutUsd"), tOut, info.amountOut);
-    $("revRate").textContent = $("rateDisplay").textContent.replace(" ⇄", "");
+    setUsd($("revInUsd"), tIn, trade.amountIn);
+    setUsd($("revOutUsd"), tOut, trade.amountOut);
+    $("revRate").textContent = rateText({ amountIn: trade.amountIn, amountOut: trade.amountOut, tokenIn: tIn, tokenOut: tOut }, state.rateFlip) || "—";
     const impact = $("revImpact");
-    impact.textContent = formatPpm(state.impactPpm);
-    impact.className = $("impactDisplay").className;
-    $("revMin").textContent = shortUnits(info.minimum, tOut.decimals) + " " + tOut.symbol + usdSuffix(valueUsd(tOut, info.minimum));
-    $("revFee").textContent = feeLabel(state.fee) + " pool fee (paid in " + tIn.symbol + ")";
+    impact.textContent = formatPpm(trade.impactPpm);
+    impact.className = trade.impactPpm == null ? "" : (danger ? "v3-impact-bad" : (trade.impactPpm >= IMPACT_WARN_PPM ? "v3-impact-warn" : "v3-impact-ok"));
+    const limitToken = trade.exactOut ? tIn : tOut;
+    $("revMinLabel").textContent = trade.exactOut ? "Maximum sent" : "Minimum received";
+    $("revMin").textContent = limitText(trade) + usdSuffix(valueUsd(limitToken, trade.limit));
+    $("revFee").textContent = routeFees(trade.route).map(feeLabel).join(" + ") + " pool fee" + (trade.route.hops.length > 1 ? "s" : "") + " (included in the quote)";
     $("revRoute").textContent = "";
-    $("routeDisplay").childNodes.forEach((node) => $("revRoute").appendChild(node.cloneNode(true)));
+    $("revRoute").appendChild(routeNodes(trade.route));
     $("revSlip").textContent = slippageLabel() + " · 20 minutes";
-    $("revGas").textContent = info.needsApproval ? "Shown in your wallet (approval first)" : "Estimating…";
     const warn = $("revWarn");
     warn.hidden = !danger;
     warn.textContent = danger
-      ? "Price impact is " + formatPpm(state.impactPpm) + ". This pool has little liquidity for this size. You will receive much less than the pool price."
+      ? "Price impact is " + formatPpm(trade.impactPpm) + ". This pool has little liquidity for this size. You will receive much less than the pool price."
       : "";
     $("revAckRow").hidden = !danger;
-    $("revAck").checked = false;
     const note = $("revApproveNote");
-    note.hidden = !info.needsApproval;
-    note.textContent = info.needsApproval
-      ? "Step 1: approve exactly " + trimUnits(info.amountIn, tIn.decimals) + " " + tIn.symbol + " for the SoneVibe V3 router (not unlimited). Step 2: swap."
+    note.hidden = !needsApproval;
+    note.textContent = needsApproval
+      ? "Step 1: approve exactly " + trimUnits(tradeSpend(trade), tIn.decimals) + " " + tIn.symbol + " for the SoneVibe V3 router (not unlimited). Step 2: swap."
       : "";
+    return danger;
+  }
+
+  function syncReviewConfirm() {
     const confirm = $("reviewConfirm");
-    confirm.textContent = info.needsApproval ? "Approve & swap" : (danger ? "Swap anyway" : "Confirm swap");
+    const danger = state.reviewDanger;
+    confirm.textContent = state.reviewNeedsApproval ? "Approve & swap" : (danger ? "Swap anyway" : "Confirm swap");
     confirm.classList.toggle("is-danger", danger);
-    confirm.disabled = danger;
-    $("revAck").onchange = () => { confirm.disabled = danger && !$("revAck").checked; };
+    confirm.disabled = !!state.reviewPending || (danger && !$("revAck").checked);
+  }
+
+  // Shows every number the swap will use and keeps re-quoting while open. If the quote changes,
+  // Confirm stays disabled until the user accepts the new price. Resolves the accepted trade or null.
+  function askReview(info) {
+    state.reviewTrade = info.trade;
+    state.reviewPending = null;
+    state.reviewNeedsApproval = info.needsApproval;
+    state.reviewDanger = paintReview(info.trade, info.needsApproval);
+    $("revAck").checked = false;
+    $("revUpdated").hidden = true;
+    $("revAck").onchange = syncReviewConfirm;
+    $("revAccept").onclick = () => {
+      if (!state.reviewPending) return;
+      state.reviewTrade = state.reviewPending;
+      state.reviewPending = null;
+      $("revUpdated").hidden = true;
+      state.reviewDanger = paintReview(state.reviewTrade, state.reviewNeedsApproval);
+      if (state.reviewDanger) $("revAck").checked = false;
+      applyTradeView(state.reviewTrade);
+      syncReviewConfirm();
+      $("reviewConfirm").focus();
+    };
+    syncReviewConfirm();
+    $("revGas").textContent = info.needsApproval ? "Shown in your wallet (approval first)" : "Estimating…";
     $("reviewModal").classList.add("open");
     if (!info.needsApproval && info.estimate) {
       const seq = String(Date.now());
       $("revGas").dataset.seq = seq;
-      info.estimate().then((text) => {
+      info.estimate(info.trade).then((text) => {
         if ($("revGas").dataset.seq === seq) $("revGas").textContent = text;
       });
     }
+    let checking = false;
+    clearInterval(state.reviewTimer);
+    state.reviewTimer = setInterval(async () => {
+      if (checking || !state.reviewWait || document.hidden) return;
+      checking = true;
+      try {
+        const next = await computeTrade();
+        const base = state.reviewPending || state.reviewTrade;
+        const changed = next.amountIn !== base.amountIn || next.amountOut !== base.amountOut || routeFees(next.route).join() !== routeFees(base.route).join() || next.route.hops.length !== base.route.hops.length;
+        if (state.reviewWait && changed) {
+          state.reviewPending = next;
+          const token = next.exactOut ? state.tokenIn : state.tokenOut;
+          const amount = next.exactOut ? next.amountIn : next.amountOut;
+          $("revUpdatedText").textContent = "Price updated: " + (next.exactOut ? "you pay " : "you receive ") + fmtAmount(amount, token.decimals, 6) + " " + displaySymbol(token) + ".";
+          $("revUpdated").hidden = false;
+          syncReviewConfirm();
+        }
+      } catch (error) {
+        // Keep the shown quote; the router still enforces the limit on-chain.
+      } finally {
+        checking = false;
+      }
+    }, QUOTE_REFRESH_MS);
     return new Promise((resolve) => { state.reviewWait = resolve; });
   }
 
@@ -2285,6 +2689,40 @@
     return true;
   }
 
+  // Router calls for a trade. Native output goes to the router, then unwrapWETH9 to the user.
+  // Native input is sent as msg.value; refundETH returns what the swap does not spend.
+  function buildSwapCalls(trade, user, dl) {
+    const iface = new ethers.Interface(ROUTER_ABI);
+    const nativeIn = !!state.tokenIn.native;
+    const nativeOut = !!state.tokenOut.native;
+    const recipient = nativeOut ? V3_CONFIG.SwapRouter : user;
+    const route = trade.route;
+    const hops = route.hops;
+    const calls = [];
+    if (hops.length === 1) {
+      const h = hops[0];
+      calls.push(trade.exactOut
+        ? iface.encodeFunctionData("exactOutputSingle", [[h.tokenIn, h.tokenOut, h.fee, recipient, dl, trade.amountOut, trade.limit, 0]])
+        : iface.encodeFunctionData("exactInputSingle", [[h.tokenIn, h.tokenOut, h.fee, recipient, dl, trade.amountIn, trade.limit, 0]]));
+    } else {
+      const tokens = routeTokens(route);
+      const fees = routeFees(route);
+      calls.push(trade.exactOut
+        ? iface.encodeFunctionData("exactOutput", [[encodePath(tokens.slice().reverse(), fees.slice().reverse()), recipient, dl, trade.amountOut, trade.limit]])
+        : iface.encodeFunctionData("exactInput", [[encodePath(tokens, fees), recipient, dl, trade.amountIn, trade.limit]]));
+    }
+    if (nativeOut) calls.push(iface.encodeFunctionData("unwrapWETH9", [trade.exactOut ? trade.amountOut : trade.limit, user]));
+    const value = nativeIn ? tradeSpend(trade) : 0n;
+    if (nativeIn) calls.push(iface.encodeFunctionData("refundETH", []));
+    return { calls, value };
+  }
+
+  function tradeTitle(trade) {
+    return (trade.wrap ? (state.tokenIn.native ? "Wrap " : "Unwrap ") : "Swap ")
+      + shortUnits(trade.amountIn, state.tokenIn.decimals) + " " + state.tokenIn.symbol
+      + " → " + shortUnits(trade.amountOut, state.tokenOut.decimals) + " " + state.tokenOut.symbol;
+  }
+
   async function onSwapClick() {
     if (state.busy) return;
     if (!contractsReady()) return;
@@ -2297,116 +2735,81 @@
     syncButtons();
     try {
       await ensureChain();
-      const amountIn = parseAmount($("amountIn").value, state.tokenIn.decimals);
-      if (amountIn == null || amountIn === 0n) throw new Error("Enter an amount.");
       if (sameToken(state.tokenIn, state.tokenOut)) throw new Error("Choose two different tokens.");
-      if (state.balances.in != null && amountIn > state.balances.in) throw new Error("Amount is larger than your balance.");
-      const bps = readSlippageBps();
-      if (isWrap()) {
+      // Fresh quote right before the review.
+      const fresh = await computeTrade();
+      if (fresh.amountOut === 0n || fresh.amountIn === 0n) throw new Error("The quote is zero.");
+      applyTradeView(fresh);
+      if (state.balances.in != null && fresh.amountIn > state.balances.in) throw new Error("Amount is larger than your balance.");
+      if (fresh.wrap) {
         const weth = new ethers.Contract(V3_CONFIG.WETH9, WETH_ABI, state.signer);
+        state.txTitle = tradeTitle(fresh);
         setStatus("swapStatus", "Waiting for signature…");
         const tx = state.tokenIn.native
-          ? await weth.deposit({ value: amountIn })
-          : await weth.withdraw(amountIn);
+          ? await weth.deposit({ value: fresh.amountIn })
+          : await weth.withdraw(fresh.amountIn);
         setStatus("swapStatus", "Pending…", tx.hash);
         await withTimeout(tx.wait(), TX_WAIT_TIMEOUT_MS, "Transaction confirmation timed out. Check BscScan.");
         setStatus("swapStatus", "Confirmed.", tx.hash);
+        $("amountIn").value = "";
+        $("amountOut").value = "";
         await refreshBalances();
         scheduleQuote();
         return;
       }
-      const inAddr = routeAddress(state.tokenIn);
-      const outAddr = routeAddress(state.tokenOut);
-      const fresh = await quoteExact(inAddr, outAddr, amountIn, state.fee);
-      if (fresh === 0n) throw new Error("The quote is zero.");
-      if (state.quotedOut != null && fresh < applySlippage(state.quotedOut, bps)) {
-        state.quotedOut = fresh;
-        setAmountOut(fresh);
-        $("minReceivedDisplay").textContent = shortUnits(applySlippage(fresh, bps), state.tokenOut.decimals) + " " + state.tokenOut.symbol;
-        setStatus("swapStatus", "The price moved. Review the new minimum, then submit again.");
-        return;
+      if (state.tokenIn.native && state.balances.in != null && tradeSpend(fresh) > state.balances.in) {
+        throw new Error("Your BNB balance does not cover the maximum input with slippage. Lower the amount or the slippage.");
       }
-      state.quotedOut = fresh;
-      const minimum = applySlippage(fresh, bps);
-      $("minReceivedDisplay").textContent = shortUnits(minimum, state.tokenOut.decimals) + " " + state.tokenOut.symbol;
       const router = new ethers.Contract(V3_CONFIG.SwapRouter, ROUTER_ABI, state.signer);
-      const nativeIn = !!state.tokenIn.native;
-      const nativeOut = !!state.tokenOut.native;
-      const value = nativeIn ? amountIn : 0n;
-      // Official SwapRouter only has multicall(bytes[]). The deadline stays inside exactInputSingle.
-      // Native output is delivered to the router, then unwrapped to the user.
-      // Native input sends msg.value. refundETH returns any BNB the swap does not spend.
-      const buildCalls = (dl) => {
-        const list = [
-          router.interface.encodeFunctionData("exactInputSingle", [[
-            inAddr,
-            nativeOut ? V3_CONFIG.WETH9 : outAddr,
-            state.fee,
-            nativeOut ? V3_CONFIG.SwapRouter : state.user,
-            dl,
-            amountIn,
-            minimum,
-            0
-          ]])
-        ];
-        if (nativeOut) list.push(router.interface.encodeFunctionData("unwrapWETH9", [minimum, state.user]));
-        if (value > 0n) list.push(router.interface.encodeFunctionData("refundETH", []));
-        return list;
-      };
       let needsApproval = false;
-      if (!nativeIn) {
+      if (!state.tokenIn.native) {
         const reader = new ethers.Contract(state.tokenIn.address, ERC20_ABI, state.rpc);
         const current = await withTimeout(reader.allowance(state.user, V3_CONFIG.SwapRouter), RPC_TIMEOUT_MS, "Allowance check timed out.");
-        needsApproval = current < amountIn;
+        needsApproval = current < tradeSpend(fresh);
       }
-      const reviewCalls = buildCalls(deadline());
-      const reviewed = await askReview({
-        amountIn,
-        amountOut: fresh,
-        minimum,
+      const trade = await askReview({
+        trade: fresh,
         needsApproval,
-        estimate: () => estimateNetworkFee(() => (
-          reviewCalls.length === 1
-            ? router.exactInputSingle.estimateGas([inAddr, outAddr, state.fee, state.user, deadline(), amountIn, minimum, 0])
-            : router.multicall.estimateGas(reviewCalls, { value })
-        ))
+        estimate: (t) => estimateNetworkFee(() => {
+          const built = buildSwapCalls(t, state.user, deadline());
+          return router.multicall.estimateGas(built.calls, { value: built.value });
+        })
       });
-      if (!reviewed) {
+      if (!trade) {
         setStatus("swapStatus", "Swap cancelled.");
         return;
       }
-      const allowed = await ensureAllowance(state.tokenIn, amountIn, V3_CONFIG.SwapRouter, "swapStatus");
+      const allowed = await ensureAllowance(state.tokenIn, tradeSpend(trade), V3_CONFIG.SwapRouter, "swapStatus");
       if (!allowed) {
         setStatus("swapStatus", "Approval cancelled.");
         return;
       }
       await ensureChain();
-      const latest = await quoteExact(inAddr, outAddr, amountIn, state.fee);
-      if (latest < minimum) {
-        state.quotedOut = latest;
-        setAmountOut(latest);
-        $("minReceivedDisplay").textContent = shortUnits(applySlippage(latest, bps), state.tokenOut.decimals) + " " + state.tokenOut.symbol;
-        setStatus("swapStatus", "The price moved. Review the new minimum, then submit again.");
+      // Last check against the accepted limit; the router enforces it again on-chain.
+      const latest = await computeTrade();
+      const moved = trade.exactOut ? latest.amountIn > trade.limit : latest.amountOut < trade.limit;
+      if (moved) {
+        applyTradeView(latest);
+        setStatus("swapStatus", "The price moved beyond your slippage. Review the new quote, then submit again.");
         return;
       }
-      const dl = deadline();
-      const calls = buildCalls(dl);
+      const built = buildSwapCalls(trade, state.user, deadline());
+      state.txTitle = tradeTitle(trade);
       setStatus("swapStatus", "Waiting for signature…");
-      const tx = calls.length === 1
-        ? await router.exactInputSingle([
-            inAddr, outAddr, state.fee, state.user, dl, amountIn, minimum, 0
-          ])
-        : await router.multicall(calls, { value });
+      const tx = await router.multicall(built.calls, { value: built.value });
       setStatus("swapStatus", "Pending…", tx.hash);
-      await withTimeout(tx.wait(), TX_WAIT_TIMEOUT_MS, "Swap confirmation timed out. Check BscScan.");
+      const receipt = await withTimeout(tx.wait(), TX_WAIT_TIMEOUT_MS, "Swap confirmation timed out. Check BscScan.");
+      if (receipt && receipt.status === 0) throw new Error("The swap reverted on-chain.");
       setStatus("swapStatus", "Confirmed.", tx.hash);
       $("amountIn").value = "";
+      $("amountOut").value = "";
       await refreshBalances();
       scheduleQuote();
     } catch (error) {
       setStatus("swapStatus", "Failed: " + explain(error));
     } finally {
       state.busy = false;
+      state.txTitle = "";
       syncButtons();
     }
   }
@@ -2921,7 +3324,19 @@
       if (exists && (best == null || map[info.fee].liquidity > map[best].liquidity)) best = info.fee;
     });
     state.mintFeeInfo = map;
-    if (best != null) state.mintFee = best;
+    const pref = state.mintFeePref;
+    state.mintFeePref = null;
+    if (pref != null && map[pref]) state.mintFee = pref;
+    else if (best != null) state.mintFee = best;
+    // TVL per existing tier, filled in when it arrives.
+    infos.forEach((info) => {
+      if (!map[info.fee].exists) return;
+      readPoolTvl(info.pool, pair.meta0, pair.meta1).then((tvl) => {
+        if (seq !== state.mintSeq || state.mintFeeInfo !== map) return;
+        map[info.fee].tvlUsd = tvl ? tvl.usd : null;
+        paintMintFees();
+      }).catch(() => {});
+    });
     return true;
   }
 
@@ -3441,9 +3856,16 @@
       + '<button type="button" class="btn-primary" data-act="collect" data-sign>Collect fees</button>'
       + (closed && feesZero ? '<button type="button" class="btn-ghost" data-act="burn" data-sign>Burn empty NFT</button>' : "")
       + "</div>"
+      + (hasWeth
+        ? '<label class="v3-check v3-receive-bnb" title="Unwraps WBNB in the same transaction when you collect fees or remove liquidity.">'
+          + '<input type="checkbox" data-field="asBnb" checked> Receive as BNB (instead of WBNB)</label>'
+        : "")
       + '<div class="v3-subform" data-form="add">'
       + "<label>Amount " + esc(m0.symbol) + '</label><input data-field="add0" inputmode="decimal" autocomplete="off" placeholder="0">'
+      + '<span class="v3-usd v3-sub-usd" data-usd="add0"></span>'
       + "<label>Amount " + esc(m1.symbol) + '</label><input data-field="add1" inputmode="decimal" autocomplete="off" placeholder="0">'
+      + '<span class="v3-usd v3-sub-usd" data-usd="add1"></span>'
+      + '<p class="v3-note" data-add-note></p>'
       + (hasWeth
         ? '<label class="v3-check"><input type="checkbox" data-field="useBnb" checked> Pay '
           + esc(isWethAddress(m0.address) ? m0.symbol : m1.symbol) + " as BNB. Unused BNB is refunded.</label>"
@@ -3456,7 +3878,6 @@
       + [25, 50, 75, 100].map((p) => '<button type="button" class="btn-ghost" data-pct="' + p + '" aria-pressed="' + (p === 100) + '">' + p + "%</button>").join("")
       + '<input class="v3-pct-input" data-field="pct" inputmode="numeric" autocomplete="off" value="100" aria-label="Percent to remove"></div>'
       + '<label class="v3-check"><input type="checkbox" data-field="collectOut" checked> Collect tokens and fees to my wallet in the same transaction</label>'
-      + (hasWeth ? '<label class="v3-check"><input type="checkbox" data-field="asBnb" checked> Receive WBNB as native BNB</label>' : "")
       + '<label class="v3-check"><input type="checkbox" data-field="burn"> Burn the empty NFT (only at 100% with collect)</label>'
       + '<div class="v3-preview" data-preview>—</div>'
       + '<button type="button" class="btn-primary-pro" data-act="confirm-remove" data-sign>Remove</button>'
@@ -3486,7 +3907,6 @@
       const burnAllowed = pct === 100 && collectBox.checked;
       burnBox.disabled = !burnAllowed;
       if (!burnAllowed) burnBox.checked = false;
-      if (bnbBox) bnbBox.disabled = !collectBox.checked;
       const preview = card.querySelector("[data-preview]");
       if (!(pct >= 1 && pct <= 100)) {
         preview.textContent = "Enter a whole percent from 1 to 100.";
@@ -3517,7 +3937,54 @@
     burnBox.onchange = updatePreview;
     if (bnbBox) bnbBox.onchange = updatePreview;
     updatePreview();
+    bindIncreaseForm(position, card);
     return card;
+  }
+
+  // Linked deposit amounts for "Add liquidity" on an existing position.
+  function bindIncreaseForm(position, card) {
+    const in0 = card.querySelector("[data-field=add0]");
+    const in1 = card.querySelector("[data-field=add1]");
+    const note = card.querySelector("[data-add-note]");
+    if (!in0 || !in1) return;
+    const m0 = position.meta0;
+    const m1 = position.meta1;
+    const sqrtA = getSqrtRatioAtTick(position.tickLower);
+    const sqrtB = getSqrtRatioAtTick(position.tickUpper);
+    const sqrt = position.sqrtPrice;
+    const need0 = !!sqrt && sqrt < sqrtB;
+    const need1 = !!sqrt && sqrt > sqrtA;
+    if (sqrt && (!need0 || !need1)) {
+      const only = need0 ? m0 : m1;
+      (need0 ? in1 : in0).disabled = true;
+      (need0 ? in1 : in0).value = "";
+      (need0 ? in1 : in0).placeholder = "Not needed";
+      note.textContent = "Out of range: only " + displaySymbol(only) + " can be added right now. It earns no fees until the price moves into the range.";
+    } else {
+      note.textContent = "Amounts are linked to the current pool price and this position's range.";
+    }
+    const paint = () => {
+      setUsd(card.querySelector('[data-usd="add0"]'), m0, parseAmount(in0.value, m0.decimals));
+      setUsd(card.querySelector('[data-usd="add1"]'), m1, parseAmount(in1.value, m1.decimals));
+    };
+    const link = (from) => {
+      if (sqrt && need0 && need1) {
+        const src = from === 0 ? in0 : in1;
+        const dst = from === 0 ? in1 : in0;
+        const amount = parseAmount(src.value, from === 0 ? m0.decimals : m1.decimals);
+        if (amount === 0n || String(src.value).trim() === "") dst.value = "";
+        else if (amount != null) {
+          let other = from === 0
+            ? amount1ForLiquidityUp(sqrtA, sqrt, getLiquidityForAmount0(sqrt, sqrtB, amount))
+            : amount0ForLiquidityUp(sqrt, sqrtB, getLiquidityForAmount1(sqrtA, sqrt, amount));
+          other = ceilSig(other, 6);
+          dst.value = other === 0n ? "0" : trimUnits(other, from === 0 ? m1.decimals : m0.decimals);
+        }
+      }
+      paint();
+    };
+    in0.addEventListener("input", () => link(0));
+    in1.addEventListener("input", () => link(1));
   }
 
   async function onPositionAction(position, action, card) {
@@ -3536,7 +4003,11 @@
     state.busy = true;
     try {
       await ensureChain();
-      if (action === "collect") await collectPosition(position);
+      state.txTitle = {
+        collect: "Collect fees", burn: "Burn NFT", "confirm-add": "Add liquidity", "confirm-remove": "Remove liquidity"
+      }[action] + " · " + displaySymbol(position.meta0) + " / " + displaySymbol(position.meta1) + " #" + position.tokenId.toString();
+      const bnbBox = card.querySelector("[data-field=asBnb]");
+      if (action === "collect") await collectPosition(position, !!(bnbBox && bnbBox.checked));
       if (action === "burn") await burnPosition(position);
       if (action === "confirm-add") await increasePosition(position, card);
       if (action === "confirm-remove") await decreasePosition(position, card);
@@ -3544,6 +4015,7 @@
     } catch (error) {
       setStatus("positionStatus", "Failed: " + explain(error));
     } finally {
+      state.txTitle = "";
       state.busy = false;
       syncButtons();
     }
@@ -3669,7 +4141,7 @@
     return pool.sqrtPrice;
   }
 
-  async function collectPosition(position) {
+  async function collectPosition(position, asBnb) {
     if (position.fees && position.fees[0] === 0n && position.fees[1] === 0n) {
       throw new Error("There are no fees to collect.");
     }
@@ -3679,35 +4151,538 @@
     const weth1 = isWethAddress(position.meta1.address);
     let tx;
     setStatus("positionStatus", "Waiting for signature…");
-    if (weth0 || weth1) {
+    const unwrap = asBnb && (weth0 || weth1);
+    if (unwrap) {
+      // Minimums are the fees read by the static collect call just before.
       const wethMin = position.fees ? (weth0 ? position.fees[0] : position.fees[1]) : 0n;
+      const otherMin = position.fees ? (weth0 ? position.fees[1] : position.fees[0]) : 0n;
       const other = weth0 ? position.meta1.address : position.meta0.address;
       // address(0) tells the manager to keep the tokens, so unwrap and sweep can pay the user.
       tx = await npm.multicall([
         npm.interface.encodeFunctionData("collect", [[position.tokenId, ethers.ZeroAddress, MAX_UINT128, MAX_UINT128]]),
         npm.interface.encodeFunctionData("unwrapWETH9", [wethMin, state.user]),
-        npm.interface.encodeFunctionData("sweepToken", [other, 0, state.user])
+        npm.interface.encodeFunctionData("sweepToken", [other, otherMin, state.user])
       ]);
     } else {
       tx = await npm.collect([position.tokenId, state.user, MAX_UINT128, MAX_UINT128]);
     }
     setStatus("positionStatus", "Pending…", tx.hash);
     await withTimeout(tx.wait(), TX_WAIT_TIMEOUT_MS, "Collect confirmation timed out. Check BscScan.");
-    setStatus("positionStatus", (weth0 || weth1) ? "Confirmed. WBNB was paid out as BNB." : "Confirmed.", tx.hash);
+    setStatus("positionStatus", unwrap ? "Confirmed. WBNB was paid out as BNB." : "Confirmed.", tx.hash);
     await refreshBalances();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Local storage: settings, imported tokens and recent transactions. Nothing
+  // secret is stored; every value is validated when read back.
+  // ---------------------------------------------------------------------------
+  function readStore(key, fallback) {
+    try {
+      const raw = window.localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (error) {
+      return fallback;
+    }
+  }
+
+  function writeStore(key, value) {
+    try { window.localStorage.setItem(key, JSON.stringify(value)); } catch (error) { /* storage full or blocked */ }
+  }
+
+  function saveSettings() {
+    writeStore(SETTINGS_KEY, { slipAuto: !!state.slipAuto, slippage: String($("slippageInput").value).slice(0, 8) });
+  }
+
+  function restoreSettings() {
+    const saved = readStore(SETTINGS_KEY, null);
+    if (!saved || typeof saved !== "object") return;
+    const input = $("slippageInput");
+    const before = input.value;
+    state.slipAuto = saved.slipAuto !== false;
+    input.value = state.slipAuto ? String(V3_CONFIG.defaultSlippagePercent) : String(saved.slippage || "");
+    try {
+      readSlippageBps();
+    } catch (error) {
+      state.slipAuto = true;
+      input.value = before;
+    }
+  }
+
+  function saveImported() {
+    writeStore(IMPORTED_KEY, state.tokens.filter((t) => t.imported).slice(0, 30).map((t) => ({
+      address: t.address, symbol: t.symbol, name: t.name, decimals: t.decimals
+    })));
+  }
+
+  function restoreImported() {
+    const list = readStore(IMPORTED_KEY, []);
+    if (!Array.isArray(list)) return;
+    list.slice(0, 30).forEach((item) => {
+      if (!item || typeof item.address !== "string" || !ethers.isAddress(item.address)) return;
+      const decimals = Number(item.decimals);
+      if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) return;
+      const address = ethers.getAddress(item.address);
+      if (state.tokens.some((t) => !t.native && t.address.toLowerCase() === address.toLowerCase())) return;
+      state.tokens.push({
+        native: false,
+        imported: true,
+        address,
+        symbol: String(item.symbol || "TOKEN").slice(0, 16),
+        name: String(item.name || "Token").slice(0, 48),
+        decimals,
+        logoURI: "icons/token.svg"
+      });
+    });
+  }
+
+  function loadRecent() {
+    const list = readStore(RECENT_KEY, []);
+    if (!Array.isArray(list)) return [];
+    return list.filter((x) => x && typeof x.hash === "string" && /^0x[0-9a-fA-F]{64}$/.test(x.hash)).slice(0, 25);
+  }
+
+  function saveRecent(list) {
+    writeStore(RECENT_KEY, list.slice(0, 25));
+  }
+
+  function setRecentStatus(hash, status) {
+    const list = loadRecent();
+    const item = list.find((x) => x.hash.toLowerCase() === hash.toLowerCase());
+    if (!item || item.status === status) return;
+    item.status = status;
+    saveRecent(list);
+    renderRecent();
+  }
+
+  const watching = new Set();
+  async function watchTx(hash) {
+    if (!state.rpc || watching.has(hash)) return;
+    watching.add(hash);
+    try {
+      const receipt = await state.rpc.waitForTransaction(hash, 1, 180000);
+      if (receipt) setRecentStatus(hash, receipt.status === 1 ? "confirmed" : "failed");
+    } catch (error) {
+      // Still pending or RPC hiccup; checked again on next page load.
+    } finally {
+      watching.delete(hash);
+    }
+  }
+
+  function trackTx(hash, title) {
+    if (!/^0x[0-9a-fA-F]{64}$/.test(String(hash))) return;
+    const list = loadRecent();
+    if (list.some((x) => x.hash.toLowerCase() === hash.toLowerCase())) return;
+    list.unshift({ hash, title: String(title || "Transaction").slice(0, 120), status: "pending", at: Date.now() });
+    saveRecent(list);
+    renderRecent();
+    watchTx(hash);
+  }
+
+  function timeAgo(at) {
+    const s = Math.max(0, Math.round((Date.now() - Number(at || 0)) / 1000));
+    if (s < 60) return "just now";
+    if (s < 3600) return Math.floor(s / 60) + " min ago";
+    if (s < 86400) return Math.floor(s / 3600) + " h ago";
+    return Math.floor(s / 86400) + " d ago";
+  }
+
+  function renderRecent() {
+    const list = loadRecent();
+    $("recentBadge").hidden = !list.some((x) => x.status === "pending");
+    const box = $("recentList");
+    if (!box) return;
+    box.textContent = "";
+    if (!list.length) {
+      const empty = document.createElement("p");
+      empty.className = "v3-note v3-empty-note";
+      empty.textContent = "No transactions yet. Swaps, approvals and liquidity changes you make here will show up in this list.";
+      box.appendChild(empty);
+      $("recentClear").hidden = true;
+      return;
+    }
+    $("recentClear").hidden = false;
+    const labels = { pending: "Pending", confirmed: "Confirmed", failed: "Failed" };
+    list.forEach((item) => {
+      const row = document.createElement("a");
+      row.className = "v3-recent-row";
+      row.href = V3_CONFIG.explorer + "/tx/" + item.hash;
+      row.target = "_blank";
+      row.rel = "noopener";
+      const left = document.createElement("span");
+      const title = document.createElement("strong");
+      title.textContent = item.title;
+      const sub = document.createElement("span");
+      sub.className = "v3-small";
+      sub.textContent = timeAgo(item.at) + " · " + item.hash.slice(0, 10) + "… ↗";
+      left.appendChild(title);
+      left.appendChild(sub);
+      const badge = document.createElement("span");
+      const status = labels[item.status] ? item.status : "pending";
+      badge.className = "v3-badge v3-tx-" + status;
+      badge.textContent = labels[status];
+      row.appendChild(left);
+      row.appendChild(badge);
+      box.appendChild(row);
+    });
+  }
+
+  async function recheckRecent() {
+    if (!state.rpc) return;
+    const pending = loadRecent().filter((x) => x.status === "pending");
+    for (const item of pending.slice(0, 10)) {
+      try {
+        const receipt = await withTimeout(state.rpc.getTransactionReceipt(item.hash), RPC_TIMEOUT_MS, "Receipt timed out.");
+        if (receipt) setRecentStatus(item.hash, receipt.status === 1 ? "confirmed" : "failed");
+        else watchTx(item.hash);
+      } catch (error) {
+        // Leave it pending.
+      }
+    }
+  }
+
+  function openRecent() {
+    renderRecent();
+    $("recentModal").classList.add("open");
+  }
+
+  // ---------------------------------------------------------------------------
+  // Deep links: ?tab=swap|positions|new|pools&in=BNB&out=0x…&fee=500
+  // Only tokens already in the list (or imported earlier by the user) are used.
+  // ---------------------------------------------------------------------------
+  const TAB_TO_URL = { swap: "swap", positions: "positions", mint: "new", pools: "pools" };
+  const URL_TO_TAB = { swap: "swap", positions: "positions", new: "mint", pools: "pools" };
+
+  function findListedToken(text) {
+    const q = String(text || "").trim();
+    if (!q) return null;
+    if (q.toUpperCase() === "BNB") return NATIVE;
+    if (typeof ethers !== "undefined" && ethers.isAddress(q)) {
+      return state.tokens.find((t) => !t.native && t.address.toLowerCase() === q.toLowerCase()) || null;
+    }
+    return state.tokens.find((t) => !t.imported && t.symbol.toUpperCase() === q.toUpperCase()) || null;
+  }
+
+  function tokenParam(token) {
+    if (!token) return null;
+    if (token.native) return "BNB";
+    return token.imported ? token.address : token.symbol;
+  }
+
+  function applyDeepLink() {
+    let params;
+    try { params = new URLSearchParams(window.location.search); } catch (error) { return; }
+    const inText = params.get("in");
+    const outText = params.get("out");
+    const tokenIn = findListedToken(inText);
+    const tokenOut = findListedToken(outText);
+    const missing = [];
+    if (inText && !tokenIn) missing.push(inText);
+    if (outText && !tokenOut) missing.push(outText);
+    if (tokenIn) state.tokenIn = tokenIn;
+    if (tokenOut) state.tokenOut = tokenOut;
+    if (state.tokenIn && state.tokenOut && sameToken(state.tokenIn, state.tokenOut)) state.tokenOut = null;
+    const fee = Number(params.get("fee"));
+    if (fee && state.fees.some((t) => t.fee === fee)) {
+      state.feeAuto = false;
+      state.fee = fee;
+    }
+    renderTokenButtons();
+    renderFees();
+    const tab = URL_TO_TAB[String(params.get("tab") || "").toLowerCase()];
+    if (tab && tab !== "swap") showTab(tab);
+    if (missing.length) {
+      setStatus("swapStatus", "A token in the link is not on the token list. Paste its address in the token selector to review and import it.");
+    }
+  }
+
+  function syncDeepLink() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      ["tab", "in", "out", "fee"].forEach((k) => params.delete(k));
+      if (state.tab && state.tab !== "swap") params.set("tab", TAB_TO_URL[state.tab] || "swap");
+      if (state.tab === "swap" || !state.tab) {
+        const a = tokenParam(state.tokenIn);
+        const b = tokenParam(state.tokenOut);
+        if (a) params.set("in", a);
+        if (b) params.set("out", b);
+        if (!state.feeAuto && state.fee != null) params.set("fee", String(state.fee));
+      }
+      const query = params.toString();
+      window.history.replaceState(null, "", window.location.pathname + (query ? "?" + query : "") + window.location.hash);
+    } catch (error) {
+      // file:// or sandboxed frames may refuse replaceState.
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pools tab: every listed pair on every enabled tier via factory.getPool.
+  // ---------------------------------------------------------------------------
+  function poolSkeleton(box) {
+    box.textContent = "";
+    for (let i = 0; i < 3; i++) {
+      const s = document.createElement("div");
+      s.className = "v3-pool-card v3-skel-card";
+      s.innerHTML = '<span class="v3-skel v3-skel-lg"></span><span class="v3-skel"></span>';
+      box.appendChild(s);
+    }
+  }
+
+  function poolErrorState(box, text) {
+    box.textContent = "";
+    const div = document.createElement("div");
+    div.className = "v3-empty";
+    const p = document.createElement("p");
+    p.textContent = text;
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "btn-ghost";
+    retry.textContent = "Retry";
+    retry.onclick = () => loadPools(true);
+    div.appendChild(p);
+    div.appendChild(retry);
+    box.appendChild(div);
+  }
+
+  async function loadPools(force) {
+    const box = $("poolList");
+    if (!contractsReady() || !state.rpc) {
+      poolErrorState(box, "Pools load after the contracts are verified on BNB Chain.");
+      return;
+    }
+    if (state.poolsLoaded && !force) return;
+    const seq = (state.poolsSeq || 0) + 1;
+    state.poolsSeq = seq;
+    poolSkeleton(box);
+    try {
+      const tokens = state.tokens.filter((t) => !t.native);
+      const reqs = [];
+      for (let i = 0; i < tokens.length; i++) {
+        for (let j = i + 1; j < tokens.length; j++) {
+          state.fees.forEach((tier) => reqs.push({ a: tokens[i].address, b: tokens[j].address, fee: tier.fee, tA: tokens[i], tB: tokens[j] }));
+        }
+      }
+      const states = await poolStates(reqs);
+      if (seq !== state.poolsSeq) return;
+      const found = [];
+      states.forEach((pool, i) => {
+        if (pool && pool.sqrtPrice > 0n) found.push({ pool, req: reqs[i], pair: alignedPair(reqs[i].tA, reqs[i].tB) });
+      });
+      const balances = await batchRead(found.flatMap((f) => [
+        { target: f.pair.token0, iface: ifaces().erc20, fn: "balanceOf", args: [f.pool.address] },
+        { target: f.pair.token1, iface: ifaces().erc20, fn: "balanceOf", args: [f.pool.address] }
+      ]));
+      await primePrices(found.flatMap((f) => [f.req.tA, f.req.tB]));
+      const rows = await Promise.all(found.map(async (f, i) => {
+        const b0 = balances[2 * i] ? BigInt(balances[2 * i][0]) : null;
+        const b1 = balances[2 * i + 1] ? BigInt(balances[2 * i + 1][0]) : null;
+        const usd = b0 != null && b1 != null ? await tvlUsd(f.pair, b0, b1, f.pool.sqrtPrice) : null;
+        return Object.assign({}, f, { b0, b1, usd });
+      }));
+      if (seq !== state.poolsSeq) return;
+      rows.sort((x, y) => (y.usd || 0) - (x.usd || 0) || (y.pool.liquidity > x.pool.liquidity ? 1 : -1));
+      box.textContent = "";
+      if (!rows.length) {
+        const empty = document.createElement("div");
+        empty.className = "v3-empty";
+        empty.innerHTML = "<p>No SoneVibe V3 pools for the listed tokens yet.</p>";
+        const add = document.createElement("button");
+        add.type = "button";
+        add.className = "btn-primary";
+        add.textContent = "Create a pool";
+        add.onclick = () => showTab("mint");
+        empty.appendChild(add);
+        box.appendChild(empty);
+      } else {
+        rows.forEach((row) => box.appendChild(poolCard(row)));
+      }
+      state.poolsLoaded = true;
+    } catch (error) {
+      if (seq === state.poolsSeq) poolErrorState(box, "Could not read pools from BNB Chain: " + explain(error));
+    }
+  }
+
+  function poolCard(row) {
+    const { pool, pair, req } = row;
+    const invert = defaultInvert(pair.meta0, pair.meta1);
+    const base = invert ? pair.meta1 : pair.meta0;
+    const quote = invert ? pair.meta0 : pair.meta1;
+    const card = document.createElement("div");
+    card.className = "v3-pool-card";
+    const head = document.createElement("div");
+    head.className = "v3-pool-head";
+    const icons = document.createElement("span");
+    icons.className = "v3-pair-icons";
+    icons.appendChild(tokenImage(displayToken(base), 28));
+    icons.appendChild(tokenImage(displayToken(quote), 28));
+    const name = document.createElement("strong");
+    name.textContent = displaySymbol(base) + " / " + displaySymbol(quote);
+    const fee = document.createElement("span");
+    fee.className = "v3-badge";
+    fee.textContent = feeLabel(req.fee);
+    head.appendChild(icons);
+    head.appendChild(name);
+    head.appendChild(fee);
+    if (pool.liquidity === 0n) {
+      const empty = document.createElement("span");
+      empty.className = "v3-badge warn";
+      empty.textContent = "No active liquidity";
+      head.appendChild(empty);
+    }
+    card.appendChild(head);
+    const stats = document.createElement("div");
+    stats.className = "v3-pool-stats";
+    const stat = (k, v, title) => {
+      const d = document.createElement("div");
+      const ks = document.createElement("span");
+      ks.textContent = k;
+      const vs = document.createElement("strong");
+      vs.textContent = v;
+      if (title) vs.title = title;
+      d.appendChild(ks);
+      d.appendChild(vs);
+      stats.appendChild(d);
+    };
+    stat("Price", displayPrice(pool.sqrtPrice, pair.meta0.decimals, pair.meta1.decimals, invert) + " " + displaySymbol(quote) + " per " + displaySymbol(base), "On-chain pool price (slot0)");
+    if (row.usd != null) stat("TVL", approxUsd(row.usd), "Tokens held by the pool, valued with on-chain prices");
+    else if (row.b0 != null && row.b1 != null) stat("TVL", "Not priced", "No on-chain USD price for these tokens");
+    if (row.b0 != null && row.b1 != null) {
+      stat("Pool balances", fmtAmount(row.b0, pair.meta0.decimals, 5) + " " + displaySymbol(pair.meta0) + " + " + fmtAmount(row.b1, pair.meta1.decimals, 5) + " " + displaySymbol(pair.meta1));
+    }
+    card.appendChild(stats);
+    const actions = document.createElement("div");
+    actions.className = "v3-pool-actions";
+    const link = document.createElement("a");
+    link.href = V3_CONFIG.explorer + "/address/" + pool.address;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.textContent = "Pool on BscScan ↗";
+    const swap = document.createElement("button");
+    swap.type = "button";
+    swap.className = "btn-ghost";
+    swap.textContent = "Swap";
+    swap.onclick = () => {
+      state.tokenIn = displayToken(base);
+      state.tokenOut = displayToken(quote);
+      state.swapMode = "in";
+      state.feeAuto = true;
+      $("amountIn").value = "";
+      $("amountOut").value = "";
+      renderTokenButtons();
+      refreshBalances();
+      showTab("swap");
+      scheduleQuote();
+    };
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "btn-primary";
+    add.textContent = "Add liquidity";
+    add.onclick = () => {
+      state.mintA = displayToken(base);
+      state.mintB = displayToken(quote);
+      state.mintFeePref = req.fee;
+      state.mintFee = req.fee;
+      state.mintPairKey = null;
+      $("mintAmountA").value = "";
+      $("mintAmountB").value = "";
+      renderTokenButtons();
+      refreshBalances();
+      showTab("mint");
+    };
+    actions.appendChild(link);
+    actions.appendChild(swap);
+    actions.appendChild(add);
+    card.appendChild(actions);
+    return card;
+  }
+
+  // WBNB is shown and traded as native BNB in shortcuts, like other DEXes.
+  function displayToken(meta) {
+    if (meta && meta.address && isWethAddress(meta.address)) return NATIVE;
+    const listed = meta && meta.address ? state.tokens.find((t) => !t.native && t.address.toLowerCase() === meta.address.toLowerCase()) : null;
+    return listed || meta;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Modal accessibility: focus moves into an opened dialog, Tab stays inside,
+  // and focus returns to the opener on close.
+  // ---------------------------------------------------------------------------
+  const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select, textarea, [tabindex]:not([tabindex="-1"])';
+
+  function visibleFocusables(root) {
+    return Array.from(root.querySelectorAll(FOCUSABLE)).filter((el) => el.offsetParent !== null && !el.closest("[hidden]"));
+  }
+
+  function setupModalA11y() {
+    const openers = new Map();
+    document.querySelectorAll(".modal-overlay").forEach((modal) => {
+      let wasOpen = modal.classList.contains("open");
+      new MutationObserver(() => {
+        const open = modal.classList.contains("open");
+        if (open === wasOpen) return;
+        wasOpen = open;
+        if (open) {
+          openers.set(modal, document.activeElement);
+          setTimeout(() => {
+            if (modal.contains(document.activeElement)) return;
+            const list = visibleFocusables(modal);
+            const target = list.find((el) => el.tagName === "INPUT") || list.find((el) => !el.classList.contains("btn-close")) || list[0];
+            if (target) target.focus();
+          }, 40);
+        } else {
+          const back = openers.get(modal);
+          openers.delete(modal);
+          if (back && typeof back.focus === "function" && document.contains(back)) back.focus();
+        }
+      }).observe(modal, { attributes: true, attributeFilter: ["class"] });
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Tab") return;
+      const modal = Array.from(document.querySelectorAll(".modal-overlay.open")).pop();
+      if (!modal) return;
+      const list = visibleFocusables(modal);
+      if (!list.length) return;
+      const first = list[0];
+      const last = list[list.length - 1];
+      if (!modal.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    });
+  }
+
+  function setupTabKeys() {
+    const order = ["tabSwap", "tabPositions", "tabNew", "tabPools"];
+    order.forEach((id, i) => {
+      $(id).addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+        event.preventDefault();
+        const next = $(order[(i + (event.key === "ArrowRight" ? 1 : order.length - 1)) % order.length]);
+        next.focus();
+        next.click();
+      });
+    });
   }
 
   function showTab(name) {
     state.tab = name;
-    const panels = { swap: "panelSwap", positions: "panelPositions", mint: "panelNew" };
-    const tabs = { swap: "tabSwap", positions: "tabPositions", mint: "tabNew" };
+    const panels = { swap: "panelSwap", positions: "panelPositions", mint: "panelNew", pools: "panelPools" };
+    const tabs = { swap: "tabSwap", positions: "tabPositions", mint: "tabNew", pools: "tabPools" };
     Object.keys(panels).forEach((key) => {
       $(panels[key]).hidden = key !== name;
       $(tabs[key]).setAttribute("aria-selected", key === name ? "true" : "false");
+      $(tabs[key]).tabIndex = key === name ? 0 : -1;
     });
     $("panelPositions").classList.toggle("wide", name === "positions");
     if (name === "positions") loadPositions();
     if (name === "mint") scheduleMintPreview();
+    if (name === "pools") loadPools(false);
+    syncDeepLink();
   }
 
   function fillFraction(numer, denom) {
@@ -3719,6 +4694,7 @@
     if (state.tokenIn.native && numer === denom) {
       amount = state.balances.in > GAS_RESERVE_WEI ? state.balances.in - GAS_RESERVE_WEI : 0n;
     }
+    state.swapMode = "in";
     $("amountIn").value = amount === 0n ? "0" : trimUnits(amount, state.tokenIn.decimals);
     scheduleQuote();
   }
@@ -3850,6 +4826,14 @@
     $("tabSwap").onclick = () => showTab("swap");
     $("tabPositions").onclick = () => showTab("positions");
     $("tabNew").onclick = () => showTab("mint");
+    $("tabPools").onclick = () => showTab("pools");
+    $("btnRefreshPools").onclick = () => loadPools(true);
+    $("btnRecent").onclick = openRecent;
+    $("closeRecent").onclick = () => $("recentModal").classList.remove("open");
+    $("recentClear").onclick = () => {
+      saveRecent(loadRecent().filter((x) => x.status === "pending"));
+      renderRecent();
+    };
     $("tokenInBtn").onclick = () => openTokenModal("in");
     $("tokenOutBtn").onclick = () => openTokenModal("out");
     $("mintTokenABtn").onclick = () => openTokenModal("mintA");
@@ -3858,13 +4842,30 @@
       const next = state.tokenIn;
       state.tokenIn = state.tokenOut || NATIVE;
       state.tokenOut = next;
-      const amount = $("amountOut").value ? ($("amountOut").dataset.full || $("amountOut").value) : "";
-      $("amountIn").value = amount && amount !== "—" ? amount : "";
+      // Keep the typed number on the side it moves to, like other DEXes: an exact input becomes an exact output.
+      const typedIn = $("amountIn").dataset.full && state.swapMode === "out" ? $("amountIn").dataset.full : $("amountIn").value;
+      const typedOut = $("amountOut").dataset.full && state.swapMode === "in" ? $("amountOut").dataset.full : $("amountOut").value;
+      $("amountIn").value = typedOut || "";
+      $("amountOut").value = typedIn || "";
+      delete $("amountIn").dataset.full;
+      delete $("amountOut").dataset.full;
+      state.swapMode = state.swapMode === "out" ? "in" : "out";
       renderTokenButtons();
       refreshBalances();
       scheduleQuote();
+      syncDeepLink();
     };
-    $("amountIn").addEventListener("input", scheduleQuote);
+    $("amountIn").addEventListener("input", () => {
+      state.swapMode = "in";
+      delete $("amountIn").dataset.full;
+      scheduleQuote();
+    });
+    $("amountOut").addEventListener("input", () => {
+      state.swapMode = "out";
+      delete $("amountOut").dataset.full;
+      scheduleQuote();
+    });
+    $("quoteClock").onclick = () => runQuote({ silent: true });
     $("btnHalf").onclick = () => fillFraction(1, 2);
     $("btnMax").onclick = () => fillFraction(1, 1);
     $("btnSwapAction").onclick = onSwapClick;
@@ -3944,7 +4945,10 @@
       if ($("settingsModal").classList.contains("open")) closeSettings();
       $("walletModal").classList.remove("open");
       $("tokenModal").classList.remove("open");
+      $("recentModal").classList.remove("open");
     });
+    setupModalA11y();
+    setupTabKeys();
     window.addEventListener("eip6963:announceProvider", listener6963);
     window.dispatchEvent(new Event("eip6963:requestProvider"));
   }
@@ -3963,29 +4967,58 @@
       console.error(mathErrors);
     }
     bind();
+    restoreSettings();
     slippageLabel();
     renderWallet();
-    renderBanners();
-    // No TVL, volume or APR figures: this page shows only values read from the chain.
-    state.verifyingContracts = true;
-    renderVerifiedStat();
-    try {
-      await connectRpc();
-    } catch (error) {
-      setStatus("swapStatus", "Public RPC unavailable.");
-    }
-    await verifyContracts();
-    renderVerifiedStat();
-    renderBanners();
-    await loadTokenList();
-    await loadFees();
-    syncButtons();
-    state.overviewTask = loadOverview();
-    scheduleQuote();
-    scheduleMintPreview();
+    renderRecent();
+    await startData();
     await restoreWallet();
     renderBanners();
     syncButtons();
+    setInterval(quoteTicker, 1000);
+  }
+
+  // Everything that reads the chain on load; safe to run again from "Retry".
+  async function startData() {
+    if (state.starting) return;
+    state.starting = true;
+    // No TVL, volume or APR figures: this page shows only values read from the chain.
+    state.verifyingContracts = true;
+    state.verifyError = null;
+    renderBanners();
+    renderVerifiedStat();
+    try {
+      try {
+        await connectRpc();
+        setStatus("swapStatus", "");
+      } catch (error) {
+        setStatus("swapStatus", "Public RPC unavailable. Use Retry in the banner above.");
+      }
+      await verifyMulticall();
+      await verifyContracts();
+      renderVerifiedStat();
+      renderBanners();
+      if (!state.tokensLoaded) {
+        await loadTokenList();
+        state.tokensLoaded = true;
+      }
+      await loadFees();
+      if (!state.linkApplied) {
+        state.linkApplied = true;
+        applyDeepLink();
+      }
+      syncButtons();
+      state.overviewTask = loadOverview();
+      scheduleQuote();
+      scheduleMintPreview();
+      recheckRecent();
+      if (state.tab === "pools") loadPools(true);
+    } finally {
+      state.starting = false;
+      state.verifyingContracts = false;
+      renderBanners();
+      renderVerifiedStat();
+    }
   }
 
   const api = {
@@ -3994,6 +5027,11 @@
     getTickAtSqrtRatio: getTickAtSqrtRatio,
     sqrtPriceFromHuman: sqrtPriceFromHuman,
     roundTicks: roundTicks,
+    // Read-only builders, exposed so calldata can be checked with eth_call. They never sign.
+    computeTrade: computeTrade,
+    buildSwapCalls: buildSwapCalls,
+    encodePath: encodePath,
+    quoteRoute: quoteRoute,
     V3_CONFIG: V3_CONFIG
   };
   if (typeof window !== "undefined") window.V3_PAGE = api;
