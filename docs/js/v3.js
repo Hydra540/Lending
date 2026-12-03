@@ -172,7 +172,6 @@
     user: null,
     kind: null,
     chainId: null,
-    startale: null,
     tokens: [],
     tokenIn: NATIVE,
     tokenOut: null,
@@ -869,19 +868,6 @@
     return null;
   }
 
-  function startaleProvider() {
-    if (state.startale) return state.startale;
-    if (typeof window.createStartaleAccountSDK !== "function") return null;
-    const sdk = window.createStartaleAccountSDK({
-      appName: "SoneVibe",
-      appLogoUrl: "https://sonevibe.github.io/Lending/icons/sonevibe.png",
-      appChainIds: [V3_CONFIG.chainId],
-      preference: { telemetry: false }
-    });
-    state.startale = sdk.getProvider();
-    return state.startale;
-  }
-
   // Every injected EIP-1193 provider we can see: EIP-6963 announcements first, then legacy globals.
   function injectedList() {
     const list = announced.map((item) => item.provider);
@@ -978,14 +964,6 @@
         installUrl: "https://walletconnect.com/",
         check: () => !!walletConnectProvider(),
         getProvider: () => walletConnectProvider()
-      },
-      {
-        id: "startale",
-        name: "Startale",
-        icon: "icons/vibe.svg",
-        installUrl: "https://app.startale.com/",
-        check: () => typeof window.createStartaleAccountSDK === "function",
-        getProvider: () => startaleProvider()
       }
     );
     return list;
@@ -1075,7 +1053,7 @@
     state.provider = new ethers.BrowserProvider(eth);
     state.signer = await state.provider.getSigner();
     sessionStorage.setItem(KIND_KEY, kind);
-    if (window.SessionManager && kind !== "startale") window.SessionManager.save();
+    if (window.SessionManager) window.SessionManager.save();
     detachWalletEvents(eth);
     if (eth.on) {
       eth.on("chainChanged", onChainChanged);
@@ -1095,7 +1073,7 @@
     const kind = sessionStorage.getItem(KIND_KEY);
     if (!kind) return;
     try {
-      const eth = kind === "startale" ? startaleProvider() : providerForKind(kind);
+      const eth = providerForKind(kind);
       if (eth) await connect(kind, eth, false);
       else sessionStorage.removeItem(KIND_KEY);
     } catch (error) {
