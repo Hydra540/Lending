@@ -52,7 +52,27 @@
     multicall: new ethers.Interface(['function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[])']),
     factory: new ethers.Interface(['function allPairsLength() view returns (uint256)', 'function allPairs(uint256) view returns (address)']),
     pair: new ethers.Interface(['function token0() view returns (address)', 'function token1() view returns (address)', 'function getReserves() view returns (uint112, uint112, uint32)']),
-    erc20: new ethers.Interface(['function symbol() view returns (string)', 'function decimals() view returns (uint8)']),
+    erc20: new ethers.Interface(['function symbol() view returns (string)', 'function decimals() view returns (uint8)', 'function balanceOf(address) view returns (uint256)']),
+    v3factory: new ethers.Interface(['function getPool(address, address, uint24) view returns (address)']),
+    v3pool: new ethers.Interface(['function slot0() view returns (uint160, int24, uint16, uint16, uint16, uint8, bool)', 'function liquidity() view returns (uint128)']),
+  };
+
+  // SoneVibe V3 on BNB Chain. Pools are found with factory.getPool() for every token-list pair and
+  // fee tier, and valued with the V3 page's price rules (v3.js). They are separate contracts from
+  // the V2 pairs above, so nothing is counted twice.
+  const V3 = {
+    chainId: '56',
+    factory: '0xE8F28c9702526A309EF7B74c3B9d7579861b5fe0',
+    fees: [500, 2500, 3000, 10000],
+    usdt: '0x55d398326f99059ff775485246999027b3197955',
+    wbnb: '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c',
+    stables: [
+      '0x55d398326f99059ff775485246999027b3197955', // USDT
+      '0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d', // USDC
+      '0xe9e7cea3dedca5984780bafc599bd69add087d56', // BUSD
+      '0xc5f0f7b66764f6ec8c8dff7ba683102295e16409', // FDUSD
+      '0x8d0d000ee44948fc98c9b98a4fa4921476f08b0d', // USD1
+    ],
   };
   const coder = ethers.AbiCoder.defaultAbiCoder();
 
@@ -212,6 +232,65 @@
     } catch (e) { /* no usable cache */ }
   }
 
+  // V3 liquidity in USD: stablecoins (by address) at $1, WBNB from the V3 USDT/WBNB 0.05% pool,
+  // other tokens from their deepest V3 pool against USDT or WBNB. A pool with one priced side
+  // values the other side at the pool price; a pool with no priced side is not counted.
+  async function scanV3(reader) {
+    const tokens = [];
+    Object.values(state.tokenList).forEach((t) => {
+      if (String(t.chainId) === V3.chainId && isAddr(t.address)) tokens.push({ address: t.address.toLowerCase(), decimals: Number(t.decimals) });
+    });
+    const reqs = [];
+    tokens.forEach((a, i) => tokens.slice(i + 1).forEach((b) => V3.fees.forEach((fee) => {
+      const [t0, t1] = a.address < b.address ? [a, b] : [b, a];
+      reqs.push({ t0, t1, fee });
+    })));
+    const found = await multicall(reader, reqs.map((r) => ({ target: V3.factory, iface: I.v3factory, fn: 'getPool', args: [r.t0.address, r.t1.address, r.fee] })));
+    if (found.length && found.every((r) => !r)) throw new Error('V3 factory.getPool() failed');
+    const pools = reqs.map((r, i) => ({ ...r, address: found[i] && found[i][0] })).filter((p) => p.address && p.address !== ethers.ZeroAddress);
+    const reads = await multicall(reader, pools.flatMap((p) => [
+      { target: p.address, iface: I.v3pool, fn: 'slot0' },
+      { target: p.address, iface: I.v3pool, fn: 'liquidity' },
+      { target: p.t0.address, iface: I.erc20, fn: 'balanceOf', args: [p.address] },
+      { target: p.t1.address, iface: I.erc20, fn: 'balanceOf', args: [p.address] },
+    ]));
+    const live = pools.map((p, i) => {
+      const [s, l, b0, b1] = reads.slice(i * 4, i * 4 + 4);
+      if (!s || !l || !b0 || !b1 || s[0] === 0n) return null;
+      const sq = Number(s[0]) / 2 ** 96;
+      return {
+        ...p, liq: l[0], spot: sq * sq * 10 ** (p.t0.decimals - p.t1.decimals), // token1 per token0
+        a0: parseFloat(ethers.formatUnits(b0[0], p.t0.decimals)), a1: parseFloat(ethers.formatUnits(b1[0], p.t1.decimals)),
+      };
+    }).filter(Boolean);
+
+    const usd = {};
+    V3.stables.forEach((a) => { usd[a] = 1; });
+    const ref = live.find((p) => p.fee === 500 && p.t0.address === V3.usdt && p.t1.address === V3.wbnb && p.liq > 0n);
+    if (ref && ref.spot > 0) usd[V3.wbnb] = 1 / ref.spot;
+    const bases = { [V3.usdt]: 1 };
+    if (usd[V3.wbnb]) bases[V3.wbnb] = usd[V3.wbnb];
+    const best = {};
+    live.forEach((p) => {
+      if (p.liq === 0n) return;
+      [[p.t0.address, p.t1.address, p.spot], [p.t1.address, p.t0.address, 1 / p.spot]].forEach(([tok, base, basePerTok]) => {
+        if (!bases[base] || usd[tok] !== undefined) return;
+        if (!best[tok] || p.liq > best[tok].liq) best[tok] = { liq: p.liq, price: basePerTok * bases[base] };
+      });
+    });
+    Object.entries(best).forEach(([k, b]) => { if (isFinite(b.price) && b.price > 0) usd[k] = b.price; });
+
+    let tvl = 0;
+    live.forEach((p) => {
+      let p0 = usd[p.t0.address], p1 = usd[p.t1.address];
+      if (p0 == null && p1 != null) p0 = p.spot * p1;
+      if (p1 == null && p0 != null) p1 = p0 / p.spot;
+      const v = p.a0 * p0 + p.a1 * p1;
+      if (isFinite(v) && v >= 0) tvl += v;
+    });
+    return tvl;
+  }
+
   // ---------- on-chain read of one DEX ----------
   async function scanChain(net) {
     const id = net.chainId;
@@ -222,6 +301,10 @@
     const isStable = (s) => stables.some((x) => (s || '').toLowerCase().startsWith(x));
 
     const latest = await reader.head();
+    // Read in parallel with the V2 pairs. If it fails, the total is the V2 figure, as before.
+    const v3Task = id === V3.chainId
+      ? scanV3(reader).catch((e) => { console.warn('[landing] SoneVibe V3 liquidity unavailable', e); return null; })
+      : null;
 
     // Pair list: the length plus the first 16 slots in one call; out-of-range slots revert and are dropped.
     const FIRST = 16;
@@ -306,9 +389,10 @@
 
     const hasLogs = !!(meta.logs && meta.logs.length && pairs.length);
     const prev = state.results[id];
+    const v3Tvl = v3Task ? await v3Task : null;
     const result = {
       chainId: id, latest, ts: Date.now(), pairs, pairCount: pairs.length,
-      tvl: pairs.reduce((a, p) => a + p.tvl, 0),
+      tvl: pairs.reduce((a, p) => a + p.tvl, 0) + (v3Tvl || 0), v3Tvl,
       vol24h: 0, txs: 0, activePools: 0, logsOk: false, logsPending: hasLogs, logsTried: hasLogs,
     };
     // While swap history is being read, keep the previous figures instead of dropping to zero.
@@ -397,7 +481,7 @@
       stats.forEach((s) => setStat(s, '—', 'Networks unavailable right now'));
     } else {
       const tvl = res.reduce((a, r) => a + r.tvl, 0);
-      setStat('stTvl', fmtUsd(tvl), res.filter((r) => r.tvl >= 0.01).map((r) => `${chainOf(r.chainId).name} ${fmtUsd(r.tvl)}`).join(' · ') + downNote);
+      setStat('stTvl', fmtUsd(tvl), res.filter((r) => r.tvl >= 0.01).map((r) => `${chainOf(r.chainId).name} ${fmtUsd(r.tvl)}${r.v3Tvl >= 0.01 ? ` (V3 ${fmtUsd(r.v3Tvl)})` : ''}`).join(' · ') + downNote);
       const withPairs = res.filter((r) => r.pairCount).length;
       setStat('stPairs', fmtInt(res.reduce((a, r) => a + r.pairCount, 0)), `On ${withPairs} network${withPairs === 1 ? '' : 's'}${downNote}`);
 
