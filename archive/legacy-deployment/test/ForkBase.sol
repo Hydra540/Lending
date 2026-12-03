@@ -2,9 +2,9 @@
 pragma solidity ^0.8.30;
 
 import {Test} from "forge-std/Test.sol";
-import {IV_cTokenExtended} from "../../contracts/IV_cTokenExtended.sol";
-import {IVibePriceOracle} from "../../contracts/IVibePriceOracle.sol";
-import {LiquidityData} from "../../contracts/V_MasterTypes.sol";
+import {IV_cTokenExtended} from "../contracts/IV_cTokenExtended.sol";
+import {IVibePriceOracle} from "../contracts/IVibePriceOracle.sol";
+import {LiquidityData} from "../contracts/V_MasterTypes.sol";
 
 /// @dev Deployed cToken surface used by the fork tests. Extends the compilable
 ///      interface in contracts/ with the calls these tests actually make.

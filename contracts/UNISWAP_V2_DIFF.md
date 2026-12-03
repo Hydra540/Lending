@@ -8,7 +8,7 @@ BNB Chain (chainId 56) runs the drain-free core and the router:
 | --- | --- | --- |
 | Factory + pair | `contracts/DrainFree_VibeSwapCore.sol` | Factory `0x26b13e7e923e964b0514B3167A90901B49DAe205` |
 | Router + `VibeLibrary` | `contracts/VibeSwapRouter.sol` | Router `0xa393E76bE079cF1ccf684D0f815795Dde248f157` |
-| Legacy factory + pair (not the BNB deployment) | `contracts/VibeSwapCore.sol` | Soneium legacy factory only |
+| Legacy factory + pair (not the BNB deployment) | `archive/legacy-deployment/contracts/VibeSwapCore.sol` (archived) | Retired legacy factory only |
 
 `getInitCodeHash()` on the BNB factory is `0x87b780b5d19df9ad0d4c866dcd6b169f14846fb24232a128b678c5bdb395b012`, the same constant the router stores as `PAIR_INIT_CODE_HASH`.
 
@@ -151,7 +151,7 @@ The pair has no `owner`, no `pause`, and no upgrade hook. Tokens leave through `
 
 ## Legacy core: admin drain (not deployed on BNB)
 
-`contracts/VibeSwapCore.sol` is the older factory/pair. It has the same 0.25% fee, the same creation gate, and the same owner pause. It adds a withdrawal the drain-free core does not have:
+`archive/legacy-deployment/contracts/VibeSwapCore.sol` is the older factory/pair, archived with the retired deployment. It has the same 0.25% fee, the same creation gate, and the same owner pause. It adds a withdrawal the drain-free core does not have:
 
 `VibePair.emergencyDrain(address token, address to)` (`VibeSwapCore.sol:358-372`) transfers the pair’s full balance of `token` to `to` when `msg.sender == factory`, then `sync`s reserves if `token` is `token0` or `token1`. There is no `K` check.
 

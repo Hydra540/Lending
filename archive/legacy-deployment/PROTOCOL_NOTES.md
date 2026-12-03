@@ -1,6 +1,6 @@
 # SoneVibe protocol notes
 
-Read from the verified sources in this folder and from a local fork of Soneium mainnet (chain id 1868, RPC `https://rpc.soneium.org`) at block **31,211,000** (timestamp 1,795,556,751). Nothing here was broadcast. Interest and reward speeds move with utilization and governance parameters. They are variable, not guaranteed.
+Read from the verified sources in `contracts/` of this folder and from a local fork of Soneium mainnet (chain id 1868, RPC `https://rpc.soneium.org`) at block **31,211,000** (timestamp 1,795,556,751). Nothing here was broadcast. Interest and reward speeds move with utilization and governance parameters. They are variable, not guaranteed.
 
 ## DEX
 

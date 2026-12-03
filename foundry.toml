@@ -16,20 +16,7 @@ evm_version = "cancun"
 # redeploy these contracts.
 skip = [
     "contracts/DrainFree_VibeSwapCore.sol",
-    "contracts/IV_MasterEnhanced.sol",
-    "contracts/JumpRateModel.sol",
-    "contracts/LightRewards_VibeMasterChefV2.sol",
-    "contracts/SVUSD_StabilityModule.sol",
-    "contracts/SoneVibeMarketV3.sol",
-    "contracts/SoneVibeProxy.sol",
-    "contracts/V_MasterEnhanced.sol",
-    "contracts/V_MasterEnhancedUnitSupport.sol",
-    "contracts/V_cERC20_ExtendedInterest.sol",
-    "contracts/V_cSVUSD_Mintable.sol",
-    "contracts/VibeMasterChef.sol",
-    "contracts/VibeSwapCore.sol",
     "contracts/VibeSwapRouter.sol",
-    "contracts/sonevibeoracle.sol",
     # Uniswap V3 is Solidity 0.7.6 with its own optimizer runs. `forge build --profile v3`.
     "contracts/v3/**",
 ]
@@ -109,6 +96,3 @@ optimizer_runs = 1000
 [[profile.v3.compilation_restrictions]]
 paths = "contracts/v3/periphery/contracts/libraries/NFTDescriptor.sol"
 optimizer_runs = 1000
-
-[rpc_endpoints]
-soneium = "https://rpc.soneium.org"
