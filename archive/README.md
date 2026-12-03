@@ -1,7 +1,9 @@
 # Archive
 
-These are reference/older copies kept for history. They are **not** byte-identical to deployed contracts. The verified deployed source is in [contracts/](../contracts/).
+Files kept for history. Nothing here is built, tested in CI, or served by the site. Live sources are in [contracts/](../contracts/).
 
-- [`sonevibeoracle.sol`](sonevibeoracle.sol)
-- [`JumpRateModel.sol`](JumpRateModel.sol)
-- [`VibeMasterChef.sol`](VibeMasterChef.sol)
+| Path | Contents |
+| --- | --- |
+| [`legacy-deployment/`](legacy-deployment/README.md) | The retired Soneium deployment: verified sources, protocol notes, fork tests and older reference copies |
+| [`portal/`](portal/README.md) | The retired cross-chain portal page |
+| [`unused/`](unused) | Contracts and notes that were never wired into the site: `VibeZap.sol`, `Multicall.sol`, and `README-Risk.md` (old testnet risk parameters, in Spanish) |
