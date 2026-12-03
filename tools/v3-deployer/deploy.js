@@ -89,6 +89,11 @@
   const compilerEl = document.getElementById("compiler");
   const resultsEl = document.getElementById("results");
   const summaryEl = document.getElementById("summary");
+  const recoverButton = el("button", "Recover tx hash", "secondary");
+  recoverButton.id = "recover";
+  recoverButton.type = "button";
+  recoverButton.disabled = true;
+  resetButton.insertAdjacentElement("beforebegin", recoverButton);
 
   const stepEls = new Map();
   let contracts = null;
@@ -97,6 +102,9 @@
   let chainOk = false;
 
   resetButton.addEventListener("click", onReset);
+  recoverButton.addEventListener("click", function () {
+    recoverNextStep();
+  });
   deployButton.addEventListener("click", function () {
     deployAll();
   });
@@ -219,11 +227,17 @@
   }
 
   function chainIdOf(tx) {
+    if (!tx || tx.chainId == null || tx.chainId === "") return null;
     try {
       return BigInt(tx.chainId);
     } catch (error) {
-      return null;
+      return -1n;
     }
+  }
+
+  function hasUnverifiedChainId(tx) {
+    const id = chainIdOf(tx);
+    return id === null || id === 0n;
   }
 
   function txProblem(tx, deployer, expectedData) {
@@ -232,7 +246,10 @@
       return "the transaction was not sent by the connected account";
     }
     if (tx.to != null) return "the transaction is not a contract creation";
-    if (chainIdOf(tx) !== CHAIN_ID) return "the transaction chain ID is not 56";
+    const id = chainIdOf(tx);
+    if (id !== null && id !== 0n && id !== CHAIN_ID) {
+      return "the transaction chain ID is not 56";
+    }
     if (!tx.data || tx.data.toLowerCase() !== expectedData.toLowerCase()) {
       return "the transaction data does not match this contract";
     }
@@ -249,6 +266,7 @@
 
   function discardFrom(state, step) {
     const index = STEPS.findIndex(function (item) { return item.id === step.id; });
+    if (index < 0) return;
     for (let i = index; i < STEPS.length; i += 1) delete state.steps[STEPS[i].id];
     if (Object.keys(state.steps).length === 0) state.deployer = null;
     saveState(state);
@@ -476,6 +494,7 @@
     running = isBusy;
     resetButton.disabled = isBusy;
     deployButton.disabled = isBusy || !contracts || !chainOk;
+    recoverButton.disabled = isBusy || !contracts || !chainOk || allDeployed();
   }
 
   async function assertChain() {
@@ -493,6 +512,7 @@
       chainOk = false;
       walletEl.textContent = "MetaMask is not available. This page only signs with window.ethereum.";
       deployButton.disabled = true;
+      recoverButton.disabled = true;
       return;
     }
     try {
@@ -511,7 +531,10 @@
       chainOk = false;
       walletEl.textContent = "Could not read the wallet network.";
     }
-    if (!running) deployButton.disabled = !contracts || !chainOk;
+    if (!running) {
+      deployButton.disabled = !contracts || !chainOk;
+      recoverButton.disabled = !contracts || !chainOk || allDeployed();
+    }
   }
 
   function paint() {
@@ -610,16 +633,29 @@
     return null;
   }
 
-  async function finishReceipt(provider, step, state, txHash, receipt, deployer) {
+  async function finishReceipt(provider, step, state, txHash, receipt, deployer, tx) {
     if (!receipt || Number(receipt.status) !== 1) {
       delete state.steps[step.id];
       saveState(state);
       throw new Error(step.name + " transaction reverted. Press Deploy all to try that step again.");
     }
-    let deployed = receipt.contractAddress;
+    await assertChain();
+    const sent = tx || await loadTx(provider, txHash);
+    const sentChainId = chainIdOf(sent);
+    if (sentChainId !== null && sentChainId !== 0n && sentChainId !== CHAIN_ID) {
+      rejectSaved(state, step, "the transaction chain ID is not 56");
+    }
+    let verifiedReceipt = receipt;
+    if (hasUnverifiedChainId(sent)) {
+      await assertChain();
+      verifiedReceipt = await provider.getTransactionReceipt(txHash);
+      if (!verifiedReceipt || Number(verifiedReceipt.status) !== 1) {
+        rejectSaved(state, step, "the transaction receipt was not confirmed with status 1 on chain ID 56");
+      }
+    }
+    let deployed = verifiedReceipt.contractAddress || receipt.contractAddress;
     if (!deployed) {
-      const sent = await provider.getTransaction(txHash);
-      if (!sent || sent.to != null || !sent.from || sent.from.toLowerCase() !== deployer.toLowerCase() || chainIdOf(sent) !== CHAIN_ID) {
+      if (!sent || sent.to != null || !sent.from || sent.from.toLowerCase() !== deployer.toLowerCase()) {
         rejectSaved(state, step, "the receipt has no contract address from the connected account on chain ID 56");
       }
       deployed = ethers.getCreateAddress({ from: sent.from, nonce: sent.nonce });
@@ -644,7 +680,7 @@
     }
     try {
       const receipt = await watched.wait(1, RECEIPT_WAIT_MS);
-      return { receipt: receipt, hash: tx.hash };
+      return { receipt: receipt, hash: tx.hash, tx: tx };
     } catch (error) {
       if (error && error.code === "TIMEOUT") {
         const stopped = new Error(step.name + " is still pending (" + tx.hash + "). Check MetaMask, then press Deploy all to resume.");
@@ -658,6 +694,7 @@
           && !txProblem(replacement, deployer, expectedData)
           && Number(error.receipt.status) === 1;
         if (accepted) {
+          await assertChain();
           const nextHash = replacement.hash || error.hash;
           if (!isHexHash(nextHash)) rejectSaved(state, step, "the replacement transaction hash is unreadable");
           if (nextHash.toLowerCase() !== String(tx.hash).toLowerCase()) {
@@ -672,7 +709,7 @@
             }
             saveState(state);
           }
-          return { receipt: error.receipt, hash: nextHash };
+          return { receipt: error.receipt, hash: nextHash, tx: replacement };
         }
       }
       if (error && error.code === "TRANSACTION_REPLACED") {
@@ -686,6 +723,98 @@
         throw new Error(step.name + " transaction reverted. Press Deploy all to try that step again.");
       }
       throw error;
+    }
+  }
+
+  async function recoverNextStep() {
+    if (running || !contracts) return;
+    setMessage("");
+    let state;
+    try {
+      state = loadState();
+    } catch (error) {
+      setMessage(explain(error), true);
+      return;
+    }
+    progress = state;
+    const nextIndex = STEPS.findIndex(function (step) {
+      const saved = state.steps[step.id];
+      return !saved || !saved.address;
+    });
+    if (nextIndex < 0) {
+      setMessage("All six contracts are already saved.");
+      return;
+    }
+    const step = STEPS[nextIndex];
+    const defaultHash = (state.steps[step.id] && state.steps[step.id].txHash) || "";
+    const input = window.prompt(
+      "Enter the BNB Chain transaction hash for step " + (nextIndex + 1) + " (" + step.name + "):",
+      defaultHash
+    );
+    if (input == null) return;
+    const txHash = input.trim();
+    if (!isHexHash(txHash)) {
+      setMessage("That is not a valid transaction hash (0x followed by 64 hex characters).", true);
+      return;
+    }
+    setBusy(true);
+    try {
+      assertConstants();
+      await assertChain();
+      const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });
+      if (!accounts || !accounts[0]) throw new Error("The wallet did not return an account.");
+      const account = ethers.getAddress(accounts[0]);
+      if (state.deployer && state.deployer !== account) {
+        throw new Error("Saved progress belongs to " + state.deployer + ". Switch to that account, or reset saved progress.");
+      }
+      const provider = new ethers.BrowserProvider(window.ethereum);
+      const signer = await provider.getSigner();
+      if (ethers.getAddress(await signer.getAddress()) !== account) {
+        throw new Error("The signing account does not match the connected account.");
+      }
+      for (let i = 0; i < nextIndex; i += 1) {
+        const prior = state.steps[STEPS[i].id];
+        if (prior && prior.txHash && prior.txHash.toLowerCase() === txHash.toLowerCase()) {
+          throw new Error("That transaction hash is already used by " + STEPS[i].name + ".");
+        }
+      }
+      const addresses = {};
+      for (let i = 0; i < nextIndex; i += 1) {
+        addresses[STEPS[i].id] = state.steps[STEPS[i].id].address;
+      }
+      const expected = creationData(step, addresses);
+      const nodes = stepEls.get(step.id);
+      nodes.status.textContent = "Checking the transaction on BNB Chain.";
+      await assertChain();
+      const tx = await loadTx(provider, txHash);
+      const problem = txProblem(tx, account, expected);
+      if (problem) throw new Error(step.name + " cannot be recovered: " + problem + ".");
+      const receipt = await provider.getTransactionReceipt(txHash);
+      if (!receipt || Number(receipt.status) !== 1) {
+        throw new Error(step.name + " cannot be recovered: the transaction did not succeed on BNB Chain.");
+      }
+      if (!receipt.contractAddress) {
+        throw new Error(step.name + " cannot be recovered: the receipt has no contract address.");
+      }
+      const deployed = ethers.getAddress(receipt.contractAddress);
+      await assertChain();
+      const code = await codeAt(provider, deployed);
+      if (!nonEmptyCode(code)) {
+        throw new Error(step.name + " cannot be recovered: the address " + deployed + " has no code.");
+      }
+      state.deployer = account;
+      state.steps[step.id] = { address: deployed, txHash: txHash };
+      assertDistinctHashes(state);
+      saveState(state);
+      renderAll();
+      renderStep(step, "Recovered from chain.");
+      setMessage(step.name + " recovered at " + deployed + ". Press Deploy all to continue.");
+    } catch (error) {
+      setMessage(explain(error), true);
+      renderAll();
+    } finally {
+      setBusy(false);
+      refreshWallet();
     }
   }
 
@@ -725,6 +854,7 @@
           const receipt = await provider.getTransactionReceipt(saved.txHash);
           const receiptError = receiptProblem(receipt, saved.address);
           if (receiptError) rejectSaved(state, step, receiptError);
+          await assertChain();
           const code = await codeAt(provider, saved.address);
           if (!nonEmptyCode(code)) rejectSaved(state, step, "the saved address has no code");
           addresses[step.id] = saved.address;
@@ -767,12 +897,19 @@
         }
         const pendingProblem = txProblem(pending, account, expected);
         if (pendingProblem) rejectSaved(state, step, pendingProblem);
-        nodes.status.textContent = "Waiting for the receipt.";
-        await assertChain();
-        const mined = await waitForMined(pending, step, account, expected, state);
-        const deployed = await finishReceipt(provider, step, state, mined.hash, mined.receipt, account);
+        let mined;
+        const existingReceipt = !justSent ? await provider.getTransactionReceipt(pendingHash) : null;
+        if (existingReceipt) {
+          await assertChain();
+          mined = { receipt: existingReceipt, hash: pendingHash, tx: pending };
+        } else {
+          nodes.status.textContent = "Waiting for the receipt.";
+          await assertChain();
+          mined = await waitForMined(pending, step, account, expected, state);
+        }
+        const deployed = await finishReceipt(provider, step, state, mined.hash, mined.receipt, account, mined.tx);
         addresses[step.id] = deployed;
-        renderStep(step, "Confirmed.");
+        renderStep(step, existingReceipt ? "Recovered from chain." : "Confirmed.");
       }
       renderResults();
       setMessage("All six contracts are deployed. No further transactions were sent.");
@@ -803,6 +940,7 @@
     });
     resultsEl.hidden = true;
     summaryEl.textContent = "";
+    recoverButton.disabled = !contracts || !chainOk;
     setMessage("Saved progress was reset.");
   }
 
@@ -828,5 +966,6 @@
   init().catch(function (error) {
     setMessage(explain(error), true);
     deployButton.disabled = true;
+    recoverButton.disabled = true;
   });
 })();
