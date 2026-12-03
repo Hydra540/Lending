@@ -12,7 +12,7 @@
   // ===========================================================================
   const V3_CONFIG = {
     chainId: 56,
-    chainName: "BNB Mainnet",
+    chainName: "BNB Smart Chain",
     nativeSymbol: "BNB",
     explorer: "https://bscscan.com",
     // Public RPCs only. The first one is the same endpoint the rest of the site uses.
@@ -172,7 +172,6 @@
     user: null,
     kind: null,
     chainId: null,
-    startale: null,
     tokens: [],
     tokenIn: NATIVE,
     tokenOut: null,
@@ -869,29 +868,95 @@
     return null;
   }
 
-  function startaleProvider() {
-    if (state.startale) return state.startale;
-    if (typeof window.createStartaleAccountSDK !== "function") return null;
-    const sdk = window.createStartaleAccountSDK({
-      appName: "SoneVibe",
-      appLogoUrl: "https://sonevibe.github.io/Lending/icons/sonevibe.png",
-      appChainIds: [V3_CONFIG.chainId],
-      preference: { telemetry: false }
+  // Every injected EIP-1193 provider we can see: EIP-6963 announcements first, then legacy globals.
+  function injectedList() {
+    const list = announced.map((item) => item.provider);
+    if (window.ethereum && Array.isArray(window.ethereum.providers)) list.push.apply(list, window.ethereum.providers);
+    if (window.ethereum) list.push(window.ethereum);
+    if (window.trustwallet) list.push(window.trustwallet);
+    return list.filter((p, i) => p && typeof p.request === "function" && list.indexOf(p) === i);
+  }
+
+  function isTrustProvider(p) {
+    return !!(p && (p.isTrust || p.isTrustWallet));
+  }
+
+  // Many wallets set isMetaMask for compatibility, so exclude the ones that identify as something else.
+  function isRealMetaMask(p) {
+    return !!(p && p.isMetaMask && !isTrustProvider(p) && !p.isBraveWallet && !p.isRabby && !p.isOkxWallet
+      && !p.isCoinbaseWallet && !p.isBinance && !p.isTokenPocket && !p.isPhantom);
+  }
+
+  function announcedBy(rdnsList) {
+    const hit = announced.find((item) => rdnsList.indexOf(String(item.info.rdns || "").toLowerCase()) !== -1);
+    return hit ? hit.provider : null;
+  }
+
+  function metamaskProvider() {
+    return announcedBy(["io.metamask", "io.metamask.mobile", "io.metamask.flask"]) || injectedList().find(isRealMetaMask) || null;
+  }
+
+  function trustProvider() {
+    return announcedBy(["com.trustwallet.app"]) || window.trustwallet || injectedList().find(isTrustProvider) || null;
+  }
+
+  const KNOWN_RDNS = ["io.metamask", "io.metamask.mobile", "io.metamask.flask", "com.trustwallet.app"];
+
+  // Other wallets that announce themselves with EIP-6963 (Rabby, OKX, Binance, …). Icons must be inline data URIs.
+  function otherAnnounced() {
+    return announced.filter((item) => {
+      const rdns = String(item.info.rdns || "").toLowerCase();
+      return rdns && KNOWN_RDNS.indexOf(rdns) === -1 && rdns.indexOf("walletconnect") === -1 && item.info.name;
     });
-    state.startale = sdk.getProvider();
-    return state.startale;
+  }
+
+  function isMobile() {
+    return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || "")
+      || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent || ""));
+  }
+
+  // Official deep links that open this page inside the wallet's in-app browser.
+  function deepLinks() {
+    const here = window.location.href.split("#")[0];
+    return {
+      metamask: "https://metamask.app.link/dapp/" + here.replace(/^https?:\/\//, ""),
+      trust: "https://link.trustwallet.com/open_url?coin_id=20000714&url=" + encodeURIComponent(here)
+    };
   }
 
   function walletChoices() {
-    return [
+    const links = deepLinks();
+    const list = [
       {
         id: "metamask",
         name: "MetaMask",
         icon: "icons/metamask.svg",
         installUrl: "https://metamask.io/download/",
-        check: () => !!(window.ethereum && window.ethereum.isMetaMask),
-        getProvider: () => window.ethereum
+        mobileUrl: links.metamask,
+        check: () => !!metamaskProvider(),
+        getProvider: () => metamaskProvider()
       },
+      {
+        id: "trust",
+        name: "Trust Wallet",
+        icon: "icons/trust.svg",
+        installUrl: "https://trustwallet.com/download",
+        mobileUrl: links.trust,
+        check: () => !!trustProvider(),
+        getProvider: () => trustProvider()
+      }
+    ];
+    otherAnnounced().forEach((item) => {
+      const icon = String(item.info.icon || "");
+      list.push({
+        id: "eip6963:" + String(item.info.rdns).toLowerCase(),
+        name: String(item.info.name).slice(0, 40),
+        icon: /^data:image\/(svg\+xml|png|webp|jpeg|gif)[;,]/i.test(icon) ? icon : "icons/vibe.svg",
+        check: () => true,
+        getProvider: () => item.provider
+      });
+    });
+    list.push(
       {
         id: "walletconnect",
         name: "WalletConnect",
@@ -899,20 +964,73 @@
         installUrl: "https://walletconnect.com/",
         check: () => !!walletConnectProvider(),
         getProvider: () => walletConnectProvider()
-      },
-      {
-        id: "startale",
-        name: "Startale",
-        icon: "icons/vibe.svg",
-        installUrl: "https://app.startale.com/",
-        check: () => typeof window.createStartaleAccountSDK === "function",
-        getProvider: () => startaleProvider()
       }
-    ];
+    );
+    return list;
   }
 
-  function onWalletEvent() {
+  function providerForKind(kind) {
+    const choice = walletChoices().find((wallet) => wallet.id === kind);
+    if (choice && choice.check()) return choice.getProvider();
+    // Sessions saved before Trust Wallet had its own entry.
+    if (kind === "metamask" && window.ethereum) return window.ethereum;
+    return null;
+  }
+
+  function clearWallet() {
+    detachWalletEvents(state.eth);
+    sessionStorage.removeItem(KIND_KEY);
+    if (window.SessionManager) window.SessionManager.clear();
+    state.kind = null;
+    state.eth = null;
+    state.user = null;
+    state.provider = null;
+    state.signer = null;
+    state.chainId = null;
+    $("accountDropdown").classList.remove("show");
+    renderWallet();
+    renderBanners();
+    refreshBalances().catch(() => {});
+    syncButtons();
+    if (state.tab === "positions") loadPositions();
+  }
+
+  async function onChainChanged(hex) {
+    const id = typeof hex === "number" ? hex : parseInt(hex, 16);
+    if (!state.eth || !Number.isFinite(id)) return;
+    state.chainId = id;
+    // ethers BrowserProvider is bound to one network, so rebuild it after a switch.
+    state.provider = new ethers.BrowserProvider(state.eth);
+    try {
+      state.signer = await state.provider.getSigner();
+    } catch (error) {
+      state.signer = null;
+    }
+    renderBanners();
+    syncButtons();
+    refreshBalances().catch(() => {});
+    scheduleQuote();
+  }
+
+  function onAccountsChanged(accounts) {
+    if (!accounts || !accounts.length) {
+      clearWallet();
+      return;
+    }
+    if (state.user && ethers.getAddress(accounts[0]) === state.user) return;
+    // A different account: reload so no state from the previous account can be reused.
     window.location.reload();
+  }
+
+  function onDisconnect() {
+    clearWallet();
+  }
+
+  function detachWalletEvents(eth) {
+    if (!eth || !eth.removeListener) return;
+    eth.removeListener("chainChanged", onChainChanged);
+    eth.removeListener("accountsChanged", onAccountsChanged);
+    eth.removeListener("disconnect", onDisconnect);
   }
 
   async function walletChainId() {
@@ -935,14 +1053,12 @@
     state.provider = new ethers.BrowserProvider(eth);
     state.signer = await state.provider.getSigner();
     sessionStorage.setItem(KIND_KEY, kind);
-    if (window.SessionManager && (kind === "metamask" || kind === "walletconnect")) window.SessionManager.save();
-    if (eth.removeListener) {
-      eth.removeListener("chainChanged", onWalletEvent);
-      eth.removeListener("accountsChanged", onWalletEvent);
-    }
+    if (window.SessionManager) window.SessionManager.save();
+    detachWalletEvents(eth);
     if (eth.on) {
-      eth.on("chainChanged", onWalletEvent);
-      eth.on("accountsChanged", onWalletEvent);
+      eth.on("chainChanged", onChainChanged);
+      eth.on("accountsChanged", onAccountsChanged);
+      eth.on("disconnect", onDisconnect);
     }
     state.chainId = await walletChainId();
     renderWallet();
@@ -957,9 +1073,9 @@
     const kind = sessionStorage.getItem(KIND_KEY);
     if (!kind) return;
     try {
-      if (kind === "metamask" && window.ethereum) await connect("metamask", window.ethereum, false);
-      if (kind === "walletconnect" && walletConnectProvider()) await connect("walletconnect", walletConnectProvider(), false);
-      if (kind === "startale" && startaleProvider()) await connect("startale", startaleProvider(), false);
+      const eth = providerForKind(kind);
+      if (eth) await connect(kind, eth, false);
+      else sessionStorage.removeItem(KIND_KEY);
     } catch (error) {
       sessionStorage.removeItem(KIND_KEY);
     }
@@ -974,8 +1090,11 @@
     try {
       await state.eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] });
     } catch (error) {
-      const code = error && (error.code || (error.error && error.error.code));
-      if (code === 4902) {
+      const code = error && (error.code || (error.error && error.error.code)
+        || (error.data && error.data.originalError && error.data.originalError.code));
+      // 4902 = chain not added. Some mobile wallets report it as -32603 with an "unrecognized chain" message.
+      const unknownChain = code === 4902 || /unrecognized chain|chain .*not (been )?added|unknown chain/i.test(String(error && error.message || ""));
+      if (unknownChain) {
         await state.eth.request({
           method: "wallet_addEthereumChain",
           params: [{
@@ -986,6 +1105,9 @@
             blockExplorerUrls: [V3_CONFIG.explorer]
           }]
         });
+        if ((await walletChainId()) !== V3_CONFIG.chainId) {
+          await state.eth.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] });
+        }
       } else {
         throw error;
       }
@@ -1012,32 +1134,48 @@
     window.dispatchEvent(new Event("eip6963:requestProvider"));
     const list = $("walletList");
     list.textContent = "";
+    const mobile = isMobile();
+    const noInjected = !injectedList().length;
     walletChoices().forEach((wallet) => {
       const ready = !!wallet.check();
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "wallet-btn";
-      button.innerHTML = '<div class="wallet-info"><img alt="" src="' + esc(wallet.icon) + '" width="32" height="32"><span>'
+      // On a phone browser without a wallet, MetaMask / Trust Wallet open this page in their in-app browser.
+      const viaApp = !ready && mobile && !!wallet.mobileUrl;
+      const href = ready ? null : viaApp ? wallet.mobileUrl : wallet.installUrl;
+      const el = document.createElement(ready ? "button" : "a");
+      if (ready) el.type = "button";
+      else {
+        el.href = href;
+        el.rel = "noopener";
+        if (!viaApp) el.target = "_blank";
+      }
+      el.className = "wallet-btn";
+      el.innerHTML = '<div class="wallet-info"><img alt="" src="' + esc(wallet.icon) + '" width="32" height="32"><span>'
         + esc(wallet.name) + '</span></div><span class="' + (ready ? "" : "wallet-badge") + '">'
-        + (ready ? "›" : "Install") + "</span>";
-      button.onclick = async () => {
-        $("walletModal").classList.remove("open");
-        if (!wallet.check()) {
-          window.open(wallet.installUrl, "_blank", "noopener");
-          return;
-        }
-        try {
-          const provider = wallet.getProvider();
-          if (!provider) throw new Error(wallet.name + " is not available in this browser.");
-          setStatus("swapStatus", "Confirm the connection in " + wallet.name + ".");
-          await connect(wallet.id, provider, true);
-          setStatus("swapStatus", "Wallet connected.");
-        } catch (error) {
-          setStatus("swapStatus", explain(error));
-        }
-      };
-      list.appendChild(button);
+        + (ready ? "›" : viaApp ? "Open in app" : "Install") + "</span>";
+      el.setAttribute("aria-label", ready ? "Connect " + wallet.name : viaApp ? "Open this page in " + wallet.name : "Install " + wallet.name + " (opens in a new tab)");
+      if (ready) {
+        el.onclick = async () => {
+          $("walletModal").classList.remove("open");
+          try {
+            const provider = wallet.getProvider();
+            if (!provider) throw new Error(wallet.name + " is not available in this browser.");
+            setStatus("swapStatus", "Confirm the connection in " + wallet.name + ".");
+            await connect(wallet.id, provider, true);
+            setStatus("swapStatus", "Wallet connected.");
+          } catch (error) {
+            setStatus("swapStatus", explain(error));
+          }
+        };
+      } else {
+        el.onclick = () => $("walletModal").classList.remove("open");
+      }
+      list.appendChild(el);
     });
+    const hint = $("walletHint");
+    if (hint) {
+      hint.hidden = !(mobile && noInjected);
+      hint.textContent = "No wallet found in this browser. Tap “Open in app” to load this page inside MetaMask or Trust Wallet, then connect there.";
+    }
     $("walletModal").classList.add("open");
   }
 
@@ -2214,33 +2352,68 @@
       next = { status: "missing" };
     }
     state.stats = next;
-    renderStatsCard();
+    renderHero();
     renderPairStats();
     if (state.poolRows) renderPoolRows();
   }
 
-  function renderStatsCard() {
-    const value = $("statVolume");
-    const sub = $("statVolumeSub");
-    if (!value || !sub) return;
+  function setMetric(id, text, sub, title) {
+    const value = $(id);
+    const subEl = $(id + "Sub");
+    if (!value) return;
+    value.textContent = text;
+    value.title = title || "";
+    if (subEl && sub != null) subEl.textContent = sub;
+  }
+
+  // Live TVL fallback: sum of the priced pools found on-chain by loadPools (no 24h data needed).
+  function liveTvl() {
+    if (!state.poolRows) return null;
+    const priced = state.poolRows.filter((row) => row.usd != null);
+    return { usd: priced.reduce((sum, row) => sum + row.usd, 0), priced: priced.length, total: state.poolRows.length };
+  }
+
+  function renderHero() {
     const st = state.stats;
-    value.title = "";
-    if (!st) return;
-    if (st.status !== "ok") {
-      value.textContent = "—";
-      sub.textContent = "24h stats unavailable. Live on-chain TVL is shown per pool.";
+    const age = $("heroAge");
+    const note = $("heroNote");
+    if (!$("heroTvl") || !st) return;
+    const aprInfo = $("heroAprInfo");
+    if (aprInfo) aprInfo.title = APR_TITLE;
+    if (statsFresh()) {
+      const t = st.data.totals;
+      age.textContent = statsAgeText();
+      age.title = "Built from BNB Chain swap logs about every 15 minutes.";
+      note.hidden = true;
+      setMetric("heroTvl", statsUsd(t.tvlUsd), t.pricedPools + " of " + t.pools + " pool" + (t.pools === 1 ? "" : "s") + " priced",
+        "Tokens held by the pool contracts, valued with on-chain prices.");
+      setMetric("heroVol", statsUsd(t.volume24hUsd), t.swaps24h + " swap" + (t.swaps24h === 1 ? "" : "s"),
+        "Valued at the current on-chain price.");
+      setMetric("heroFees", statsUsd(t.fees24hUsd), "LP share " + statsUsd(t.lpFees24hUsd), "Swap volume × fee tier.");
+      setMetric("heroApr", aprText(t), "Variable, not guaranteed", APR_TITLE);
       return;
     }
-    if (!statsFresh()) {
-      value.textContent = "—";
-      sub.textContent = "24h stats are out of date (" + statsAgeText().toLowerCase() + "). Live on-chain TVL is shown per pool.";
-      return;
+    // Missing, invalid or stale file: never show old 24h numbers as fresh. TVL falls back to a live on-chain scan.
+    age.textContent = "";
+    note.hidden = false;
+    note.textContent = st.status === "ok"
+      ? "24h stats are out of date (" + statsAgeText().toLowerCase() + "), so volume, fees and APR are hidden. TVL is read live from BNB Chain."
+      : "24h stats are unavailable right now, so volume, fees and APR are hidden. TVL is read live from BNB Chain.";
+    setMetric("heroVol", "—", "Unavailable");
+    setMetric("heroFees", "—", "Unavailable");
+    setMetric("heroApr", "—", "Variable, not guaranteed", APR_TITLE);
+    const live = liveTvl();
+    if (live) {
+      setMetric("heroTvl", live.priced ? statsUsd(live.usd) : "—", "Live on-chain · " + live.priced + " of " + live.total + " pools priced",
+        "Sum of the priced SoneVibe V3 pools found on-chain for the listed tokens.");
+    } else if (contractsReady() && state.rpc && state.fees.length) {
+      if (!state.heroScan) {
+        state.heroScan = true;
+        loadPools(false);
+      }
+    } else if (!state.verifyingContracts && !state.starting) {
+      setMetric("heroTvl", "—", "Unavailable");
     }
-    const t = st.data.totals;
-    value.textContent = statsUsd(t.volume24hUsd);
-    value.title = t.swaps24h + " swaps in the last 24h across " + t.pricedPools + " priced pool(s). Valued at the current on-chain price.";
-    sub.textContent = "Fees " + statsUsd(t.fees24hUsd) + " · TVL " + statsUsd(t.tvlUsd) + " · " + statsAgeText();
-    sub.title = "Built from BNB Chain swap logs every ~15 min. TVL = tokens held by the pools, valued with on-chain prices.";
   }
 
   function setPairStats(row, el, address) {
@@ -4620,6 +4793,7 @@
       if (seq !== state.poolsSeq) return;
       rows.sort((x, y) => (y.usd || 0) - (x.usd || 0) || (y.pool.liquidity > x.pool.liquidity ? 1 : -1));
       state.poolRows = rows;
+      renderHero();
       box.textContent = "";
       if (!rows.length) {
         const empty = document.createElement("div");
@@ -4638,6 +4812,10 @@
       state.poolsLoaded = true;
     } catch (error) {
       if (seq === state.poolsSeq) poolErrorState(box, "Could not read pools from BNB Chain: " + explain(error));
+      if (state.heroScan && !state.poolRows && !statsFresh()) {
+        state.heroScan = false;
+        setMetric("heroTvl", "—", "Could not read pools");
+      }
     }
   }
 
@@ -4863,7 +5041,37 @@
     loadPositions();
   }
 
+  const CONTRACT_NAMES = {
+    UniswapV3Factory: "Factory",
+    NonfungiblePositionManager: "Position manager (NFT)",
+    SwapRouter: "Swap router",
+    QuoterV2: "Quoter V2",
+    WETH9: "WBNB"
+  };
+
+  function renderContractLinks() {
+    const list = $("contractLinks");
+    if (!list || list.childElementCount) return;
+    ADDRESS_KEYS.forEach((key) => {
+      const item = document.createElement("li");
+      const name = document.createElement("span");
+      name.textContent = CONTRACT_NAMES[key] || key;
+      const link = document.createElement("a");
+      link.href = V3_CONFIG.explorer + "/address/" + V3_CONFIG[key];
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.className = "mono";
+      link.textContent = shortAddr(V3_CONFIG[key]) + " ↗";
+      link.title = V3_CONFIG[key];
+      link.setAttribute("aria-label", (CONTRACT_NAMES[key] || key) + " " + V3_CONFIG[key] + " on BscScan");
+      item.appendChild(name);
+      item.appendChild(link);
+      list.appendChild(item);
+    });
+  }
+
   function renderVerifiedStat() {
+    renderContractLinks();
     const value = $("statVerified");
     const sub = $("statVerifiedSub");
     if (state.contractsVerified) {

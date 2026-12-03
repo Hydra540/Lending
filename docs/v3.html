@@ -2,14 +2,76 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>SoneVibe V3 | SoneVibe</title>
+  <title>SoneVibe V3 — Swap &amp; Concentrated Liquidity on BNB Chain</title>
+  <meta name="description" content="Swap tokens and provide concentrated liquidity on SoneVibe V3, a DEX on BNB Chain. Live on-chain prices, TVL, 24h volume and fees. Exact-amount approvals. Fees are variable, not guaranteed.">
   <link rel="canonical" href="https://sonevibe.github.io/Lending/v3.html">
-  <meta name="description" content="Swap tokens and manage SoneVibe V3 concentrated liquidity on BNB Chain. Prices and amounts come from the chain. Nothing on this page is a guaranteed return.">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#07080f">
+  <meta name="color-scheme" content="dark">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="SoneVibe">
+  <meta property="og:title" content="SoneVibe V3 — Swap &amp; Concentrated Liquidity on BNB Chain">
+  <meta property="og:description" content="Swap and provide concentrated liquidity on BNB Chain. Live on-chain prices, TVL, 24h volume and fees.">
+  <meta property="og:url" content="https://sonevibe.github.io/Lending/v3.html">
+  <meta property="og:image" content="https://sonevibe.github.io/Lending/icons/sonevibe.png">
+  <meta property="og:image:width" content="500">
+  <meta property="og:image:height" content="500">
+  <meta property="og:image:alt" content="SoneVibe logo">
+  <meta property="og:locale" content="en_US">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:site" content="@Sonevibe">
+  <meta name="twitter:creator" content="@Real_Dennis_S_F">
+  <meta name="twitter:title" content="SoneVibe V3 — Swap &amp; Concentrated Liquidity on BNB Chain">
+  <meta name="twitter:description" content="Swap and provide concentrated liquidity on BNB Chain. Live on-chain prices, TVL, 24h volume and fees.">
+  <meta name="twitter:image" content="https://sonevibe.github.io/Lending/icons/sonevibe.png">
+  <meta name="twitter:image:alt" content="SoneVibe logo">
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="icon" type="image/svg+xml" href="icons/vibe.svg">
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
-  <meta name="theme-color" content="#07080f">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebApplication",
+        "@id": "https://sonevibe.github.io/Lending/v3.html#app",
+        "name": "SoneVibe V3",
+        "url": "https://sonevibe.github.io/Lending/v3.html",
+        "description": "Decentralized exchange on BNB Chain for token swaps and concentrated liquidity positions. Prices, TVL, volume and fees are read from the chain. Fees are variable, not guaranteed.",
+        "applicationCategory": "FinanceApplication",
+        "applicationSubCategory": "Decentralized exchange",
+        "operatingSystem": "Web browser with an EVM wallet",
+        "inLanguage": "en",
+        "isAccessibleForFree": true,
+        "image": "https://sonevibe.github.io/Lending/icons/sonevibe.png",
+        "publisher": { "@id": "https://sonevibe.github.io/Lending/#org" }
+      },
+      {
+        "@type": "Organization",
+        "@id": "https://sonevibe.github.io/Lending/#org",
+        "name": "SoneVibe",
+        "url": "https://sonevibe.github.io/Lending/",
+        "logo": "https://sonevibe.github.io/Lending/icons/sonevibe.png",
+        "sameAs": [
+          "https://x.com/Sonevibe",
+          "https://t.me/SoneVibe",
+          "https://github.com/SoneVibe/Lending"
+        ]
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://sonevibe.github.io/Lending/" },
+          { "@type": "ListItem", "position": 2, "name": "SoneVibe V3", "item": "https://sonevibe.github.io/Lending/v3.html" }
+        ]
+      }
+    ]
+  }
+  </script>
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/swap-responsive.css">
   <link rel="stylesheet" href="css/swap-pro.css">
@@ -40,7 +102,7 @@
       </div>
     </nav>
 
-    <div class="main-content">
+    <main class="main-content" id="main">
       <header>
         <div>
           <h1 class="v3-page-title">SoneVibe V3</h1>
@@ -65,28 +127,39 @@
         </div>
       </header>
 
-      <div class="overview-grid">
-        <div class="glass-panel stat-card">
-          <h3>BNB price</h3>
-          <div class="stat-value" id="statPrice"><span class="v3-skel v3-skel-lg"></span></div>
-          <div class="v3-stat-sub" id="statPriceSub">Live on-chain price.</div>
+      <section class="v3-hero glass-panel" aria-labelledby="heroTitle">
+        <div class="v3-hero-top">
+          <h2 class="v3-hero-title" id="heroTitle">Protocol overview <span class="v3-hero-age" id="heroAge"></span></h2>
+          <div class="v3-price-chip" id="bnbChip" title="On-chain price">
+            <img src="icons/bnb.png" alt="" width="18" height="18">
+            <span class="v3-chip-label">BNB</span>
+            <strong id="statPrice"><span class="v3-skel v3-skel-sm"></span></strong>
+          </div>
         </div>
-        <div class="glass-panel stat-card">
-          <h3>Enabled fee tiers</h3>
-          <div class="stat-value" id="statTiers"><span class="v3-skel v3-skel-lg"></span></div>
-          <div class="v3-stat-sub">Read live from the SoneVibe V3 factory.</div>
+        <div class="v3-hero-grid">
+          <div class="v3-metric">
+            <div class="v3-metric-label">TVL <i class="v3-info" tabindex="0" role="img" aria-label="About TVL" title="Total value locked: tokens held by the SoneVibe V3 pool contracts, valued with on-chain prices. Tokens that cannot be priced on-chain are not counted.">i</i></div>
+            <div class="v3-metric-value" id="heroTvl"><span class="v3-skel v3-skel-lg"></span></div>
+            <div class="v3-metric-sub" id="heroTvlSub">&nbsp;</div>
+          </div>
+          <div class="v3-metric">
+            <div class="v3-metric-label">24h volume <i class="v3-info" tabindex="0" role="img" aria-label="About 24h volume" title="Sum of SoneVibe V3 swaps in the last 24 hours, read from BNB Chain swap logs and valued at the current on-chain price.">i</i></div>
+            <div class="v3-metric-value" id="heroVol"><span class="v3-skel v3-skel-lg"></span></div>
+            <div class="v3-metric-sub" id="heroVolSub">&nbsp;</div>
+          </div>
+          <div class="v3-metric">
+            <div class="v3-metric-label">24h fees <i class="v3-info" tabindex="0" role="img" aria-label="About 24h fees" title="Trading fees paid in the last 24 hours: swap volume × pool fee tier. The LP share excludes any protocol fee set on the pool.">i</i></div>
+            <div class="v3-metric-value" id="heroFees"><span class="v3-skel v3-skel-lg"></span></div>
+            <div class="v3-metric-sub" id="heroFeesSub">&nbsp;</div>
+          </div>
+          <div class="v3-metric">
+            <div class="v3-metric-label">Fee APR <i class="v3-info" tabindex="0" role="img" aria-label="About fee APR" id="heroAprInfo" title="Variable, not guaranteed.">i</i></div>
+            <div class="v3-metric-value" id="heroApr"><span class="v3-skel v3-skel-lg"></span></div>
+            <div class="v3-metric-sub" id="heroAprSub">Variable, not guaranteed</div>
+          </div>
         </div>
-        <div class="glass-panel stat-card">
-          <h3>Contracts</h3>
-          <div class="stat-value" id="statVerified"><span class="v3-skel v3-skel-lg"></span></div>
-          <div class="v3-stat-sub" id="statVerifiedSub">Checked on-chain when the page loads.</div>
-        </div>
-        <div class="glass-panel stat-card">
-          <h3>24h volume</h3>
-          <div class="stat-value" id="statVolume"><span class="v3-skel v3-skel-lg"></span></div>
-          <div class="v3-stat-sub" id="statVolumeSub">From BNB Chain swap logs.</div>
-        </div>
-      </div>
+        <p class="v3-hero-note" id="heroNote" hidden></p>
+      </section>
 
       <div id="deployBanner" class="v3-banner" role="status">
         <strong>Verifying contracts on BNB Chain…</strong>
@@ -339,7 +412,31 @@
           <div id="mintStatus" class="action-status" role="status" aria-live="polite"></div>
         </div>
       </section>
-    </div>
+
+      <section class="v3-protocol" aria-labelledby="protoTitle">
+        <h2 class="v3-protocol-title" id="protoTitle">Protocol info &amp; security</h2>
+        <div class="v3-protocol-grid">
+          <div class="v3-protocol-item">
+            <span class="v3-protocol-label">Contracts</span>
+            <strong id="statVerified"><span class="v3-skel v3-skel-sm"></span></strong>
+            <span class="v3-protocol-sub" id="statVerifiedSub">Checked on-chain when the page loads.</span>
+          </div>
+          <div class="v3-protocol-item">
+            <span class="v3-protocol-label">Enabled fee tiers</span>
+            <strong id="statTiers"><span class="v3-skel v3-skel-sm"></span></strong>
+            <span class="v3-protocol-sub">Read live from the SoneVibe V3 factory.</span>
+          </div>
+          <div class="v3-protocol-item">
+            <span class="v3-protocol-label">BNB price source</span>
+            <span class="v3-protocol-sub" id="statPriceSub">Live on-chain price.</span>
+          </div>
+        </div>
+        <details class="v3-protocol-contracts">
+          <summary>Contract addresses</summary>
+          <ul id="contractLinks"></ul>
+        </details>
+      </section>
+    </main>
   </div>
 
   <div id="walletModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="walletTitle">
@@ -348,8 +445,9 @@
         <h2 class="modal-title" id="walletTitle">Connect Wallet</h2>
         <button type="button" class="btn-close" id="closeWallet" aria-label="Close">×</button>
       </div>
+      <p class="v3-note v3-warn" id="walletHint" hidden></p>
       <div id="walletList" class="wallet-grid"></div>
-      <p class="v3-note">MetaMask and WalletConnect use the injected wallet in this browser. Startale opens the Startale App. This page never asks for a private key or a seed phrase.</p>
+      <p class="v3-note">MetaMask, Trust Wallet and other browser wallets connect through the wallet in this browser. This page never asks for a private key or a seed phrase.</p>
     </div>
   </div>
 
@@ -461,10 +559,9 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/ethers@6.10.0/dist/ethers.umd.min.js" integrity="sha384-tVisdJ1MRZqej8bqmBNU9m3Gd3FN6xhhCMSWW3eJWnpsaR2XvOQWMBY08U6BIKMw" crossorigin="anonymous"></script>
-  <script src="config.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@startale/app-sdk@1.5.0/dist/app-sdk.min.js" integrity="sha384-rl/0FEkFOdEdWdPqfz3nHWGpAYjYqMbw3Btl8xm1gUChMit/zjmxF5ELplztgOGN" crossorigin="anonymous"></script>
-  <script src="js/v3.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/ethers@6.10.0/dist/ethers.umd.min.js" integrity="sha384-tVisdJ1MRZqej8bqmBNU9m3Gd3FN6xhhCMSWW3eJWnpsaR2XvOQWMBY08U6BIKMw" crossorigin="anonymous"></script>
+  <script defer src="config.js"></script>
+  <script defer src="js/v3.js"></script>
 
   <footer class="site-footer">
     <span class="sf-fine">© 2026 SoneVibe · DeFi carries risk. Nothing on this site is financial advice.</span>

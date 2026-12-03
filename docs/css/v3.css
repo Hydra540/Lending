@@ -436,3 +436,58 @@ button.btn-primary-pro.is-danger { background: linear-gradient(135deg, #dc2626, 
   .v3-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
   .v3-tabs .btn-ghost { padding: 10px 4px; font-size: .82rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 }
+
+/* Protocol stats hero */
+.v3-hero { padding: 20px 22px; border-radius: 20px; min-width: 0; position: relative; overflow: hidden;
+  background: linear-gradient(135deg, rgba(45, 108, 223, .16), rgba(0, 224, 255, .05) 55%, rgba(30, 34, 48, .6)); }
+.v3-hero-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.v3-hero-title { margin: 0; font-size: .82rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.v3-hero-age { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: .76rem; display: inline-flex; align-items: center; gap: 6px; }
+.v3-hero-age:not(:empty)::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--success); box-shadow: 0 0 8px var(--success); }
+.v3-price-chip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--card-border); background: rgba(0, 0, 0, .25); font-size: .88rem; }
+.v3-price-chip img { border-radius: 50%; }
+.v3-chip-label { color: var(--text-muted); }
+.v3-price-chip strong { font-variant-numeric: tabular-nums; min-width: 56px; }
+.v3-hero-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.v3-metric { min-width: 0; padding: 14px 16px; border-radius: 14px; background: rgba(0, 0, 0, .22); border: 1px solid rgba(255, 255, 255, .06); }
+.v3-metric-label { font-size: .78rem; color: var(--text-muted); display: flex; align-items: center; gap: 2px; }
+.v3-metric-value { font-size: 1.9rem; font-weight: 700; line-height: 1.2; margin-top: 6px; font-variant-numeric: tabular-nums; letter-spacing: -.01em; min-height: 2.3rem; overflow-wrap: anywhere; }
+.v3-metric-sub { font-size: .76rem; color: var(--text-muted); margin-top: 4px; min-height: 1.1em; overflow-wrap: anywhere; }
+.v3-metric .v3-skel-lg { margin: 6px 0 0; width: 110px; height: 26px; }
+.v3-skel-sm { display: inline-block; height: 14px; width: 60px; vertical-align: middle; }
+.v3-hero-note { margin: 12px 0 0; font-size: .8rem; color: var(--warning); line-height: 1.45; }
+@media (max-width: 1100px) { .v3-hero-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) {
+  .v3-hero { padding: 14px; border-radius: 16px; }
+  .v3-hero-top { margin-bottom: 12px; }
+  .v3-hero-grid { gap: 8px; }
+  .v3-metric { padding: 10px 12px; border-radius: 12px; }
+  .v3-metric-value { font-size: 1.3rem; min-height: 1.6rem; }
+  .v3-metric .v3-skel-lg { width: 80px; height: 20px; }
+}
+
+/* Protocol info & security (bottom, discreet) */
+.v3-protocol { margin-top: 12px; padding: 16px 18px; border-radius: 16px; border: 1px solid var(--card-border); background: rgba(255, 255, 255, .02); min-width: 0; }
+.v3-protocol-title { margin: 0 0 12px; font-size: .78rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
+.v3-protocol-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 20px; }
+.v3-protocol-item { display: flex; flex-direction: column; gap: 3px; min-width: 0; font-size: .88rem; }
+.v3-protocol-label { font-size: .74rem; color: var(--text-muted); }
+.v3-protocol-sub { font-size: .76rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.v3-protocol-sub a { color: #c4b5fd; }
+.v3-protocol-contracts { margin-top: 12px; font-size: .82rem; }
+.v3-protocol-contracts summary { cursor: pointer; color: var(--text-muted); min-height: 32px; display: flex; align-items: center; gap: 6px; list-style: none; }
+.v3-protocol-contracts summary::-webkit-details-marker { display: none; }
+.v3-protocol-contracts summary::before { content: "▸"; transition: transform .15s; }
+.v3-protocol-contracts[open] summary::before { transform: rotate(90deg); }
+.v3-protocol-contracts ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 6px 20px; }
+.v3-protocol-contracts li { display: flex; justify-content: space-between; gap: 10px; min-width: 0; }
+.v3-protocol-contracts a { color: #c4b5fd; word-break: normal; }
+@media (max-width: 600px) { .v3-protocol-grid { grid-template-columns: 1fr; } }
+
+/* Mobile wallets: 16px+ inputs stop iOS zoom; safe-area insets for notched phones and in-app browsers */
+@media (max-width: 600px) {
+  .v3-panel input[type="text"]:not(.swap-input-pro), .modal-card input[type="text"]:not(.swap-input-pro) { font-size: 16px; }
+  .modal-overlay .modal-card { padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+}
+.v3-wallet-deeplinks { display: grid; gap: 8px; margin-top: 4px; }
+.v3-wallet-deeplinks a.wallet-btn { text-decoration: none; color: inherit; }
