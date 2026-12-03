@@ -1,0 +1,456 @@
+// SoneVibe V3 stats builder.
+//
+// Reads BNB Chain directly (no third-party indexer) and writes docs/data/v3-stats.json:
+// pools from factory PoolCreated logs, TVL from pool token balances, and 24h volume / fees
+// from pool Swap logs. Any error aborts the run before the output is written, so the last
+// good file is kept and nothing partial or invented is ever published.
+//
+// Env:
+//   V3_STATS_RPCS        comma-separated BNB Chain RPC URLs (tried in rotation)
+//   V3_STATS_OUT         output path (default: ../../docs/data/v3-stats.json)
+//   V3_STATS_LOG_RANGE   max blocks per eth_getLogs call (default: 5000)
+//   GITHUB_OUTPUT        when set, "commit=true|false" is appended for the workflow
+
+import { readFileSync, writeFileSync, renameSync, mkdirSync, appendFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Interface, formatUnits, getAddress, id as topicId } from "ethers";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SCHEMA_VERSION = 1;
+const CHAIN_ID = 56;
+const FACTORY = "0xE8F28c9702526A309EF7B74c3B9d7579861b5fe0";
+// Block of the factory deployment tx 0x2f5d63de…7c89 (OwnerChanged + FeeAmountEnabled logs).
+const FACTORY_DEPLOY_BLOCK = 137120115;
+const WBNB = "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c";
+const USDT = "0x55d398326f99059fF775485246999027B3197955";
+const PCS_V2_FACTORY = "0xcA143Ce32Fe78f1f7019d7d551a6402fC5350c73";
+// Same list as docs/js/v3.js: stablecoins counted as $1, matched by address only.
+const STABLES = [
+  "0x55d398326f99059ff775485246999027b3197955", // USDT
+  "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", // USDC
+  "0xe9e7cea3dedca5984780bafc599bd69add087d56", // BUSD
+  "0xc5f0f7b66764f6ec8c8dff7ba683102295e16409", // FDUSD
+  "0x8d0d000ee44948fc98c9b98a4fa4921476f08b0d"  // USD1
+];
+const DEFAULT_RPCS = [
+  "https://bsc.publicnode.com",
+  "https://bsc-rpc.publicnode.com",
+  "https://bsc-dataseed.bnbchain.org",
+  "https://bsc-dataseed1.defibit.io",
+  "https://bsc-dataseed1.ninicoin.io"
+];
+const WINDOW_SECONDS = 24 * 3600;
+const CONFIRMATIONS = 3;
+const REFRESH_SECONDS = 55 * 60;
+
+const RPCS = (process.env.V3_STATS_RPCS || DEFAULT_RPCS.join(","))
+  .split(",").map((s) => s.trim()).filter(Boolean);
+const OUT = resolve(process.env.V3_STATS_OUT || resolve(HERE, "../../docs/data/v3-stats.json"));
+const MAX_RANGE = Math.max(50, Number(process.env.V3_STATS_LOG_RANGE) || 5000);
+
+const factoryIface = new Interface([
+  "event PoolCreated(address indexed token0, address indexed token1, uint24 indexed fee, int24 tickSpacing, address pool)",
+  "event FeeAmountEnabled(uint24 indexed fee, int24 indexed tickSpacing)",
+  "function getPool(address, address, uint24) view returns (address)",
+  "function feeAmountTickSpacing(uint24) view returns (int24)"
+]);
+const poolIface = new Interface([
+  "event Swap(address indexed sender, address indexed recipient, int256 amount0, int256 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick)",
+  "function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16 observationIndex, uint16 observationCardinality, uint16 observationCardinalityNext, uint8 feeProtocol, bool unlocked)",
+  "function liquidity() view returns (uint128)"
+]);
+const erc20Iface = new Interface([
+  "function balanceOf(address) view returns (uint256)",
+  "function decimals() view returns (uint8)",
+  "function symbol() view returns (string)"
+]);
+const v2FactoryIface = new Interface(["function getPair(address, address) view returns (address)"]);
+const v2PairIface = new Interface([
+  "function getReserves() view returns (uint112, uint112, uint32)",
+  "function token0() view returns (address)"
+]);
+const TOPIC_POOL_CREATED = topicId("PoolCreated(address,address,uint24,int24,address)");
+const TOPIC_FEE_ENABLED = topicId("FeeAmountEnabled(uint24,int24)");
+const TOPIC_SWAP = topicId("Swap(address,address,int256,int256,uint160,uint128,int24)");
+
+// ---------------------------------------------------------------------------
+// JSON-RPC with rotation and retries.
+// ---------------------------------------------------------------------------
+let rpcIndex = 0;
+const rpcHeads = new Map();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function rpcOnce(url, method, params) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 25000);
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", "user-agent": "sonevibe-v3-stats" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      signal: ctrl.signal
+    });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const json = await res.json();
+    if (json.error) {
+      const err = new Error(json.error.message || "RPC error");
+      err.rpc = json.error;
+      throw err;
+    }
+    if (!("result" in json)) throw new Error("Malformed RPC response");
+    return json.result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isRangeError(error) {
+  return /range|limit|too many|exceed|10000 results|block range|max results/i.test(String(error && error.message));
+}
+
+// `minHead`: skip endpoints whose head is behind the block we need, so a lagging
+// node can never return an empty (wrong) log page.
+async function rpc(method, params, minHead) {
+  let last;
+  for (let attempt = 0; attempt < RPCS.length * 3; attempt++) {
+    const url = RPCS[rpcIndex % RPCS.length];
+    try {
+      if (minHead != null) {
+        let head = rpcHeads.get(url);
+        if (head == null || head < minHead) {
+          head = Number(BigInt(await rpcOnce(url, "eth_blockNumber", [])));
+          rpcHeads.set(url, head);
+        }
+        if (head < minHead) throw new Error("endpoint behind (" + head + " < " + minHead + ")");
+      }
+      return await rpcOnce(url, method, params);
+    } catch (error) {
+      last = error;
+      if (method === "eth_getLogs" && isRangeError(error)) throw error;
+      rpcIndex++;
+      await sleep(300 * Math.min(attempt + 1, 5));
+    }
+  }
+  throw new Error(method + " failed on every RPC: " + (last && last.message));
+}
+
+async function ethCall(to, data, blockTag) {
+  return rpc("eth_call", [{ to, data }, blockTag]);
+}
+
+async function call(iface, to, fn, args, blockTag) {
+  const raw = await ethCall(to, iface.encodeFunctionData(fn, args || []), blockTag);
+  return iface.decodeFunctionResult(fn, raw);
+}
+
+// Chunked eth_getLogs over [from, to]; the range shrinks on "range too large" errors.
+async function getLogs(filter, from, to) {
+  const out = [];
+  let size = MAX_RANGE;
+  let start = from;
+  while (start <= to) {
+    const end = Math.min(start + size - 1, to);
+    try {
+      const logs = await rpc("eth_getLogs", [{ ...filter, fromBlock: "0x" + start.toString(16), toBlock: "0x" + end.toString(16) }], end);
+      out.push(...logs);
+      start = end + 1;
+    } catch (error) {
+      if (isRangeError(error) && size > 50) {
+        size = Math.max(50, Math.floor(size / 2));
+        rpcIndex++;
+        continue;
+      }
+      throw error;
+    }
+  }
+  return out;
+}
+
+async function blockAt(n) {
+  const b = await rpc("eth_getBlockByNumber", ["0x" + n.toString(16), false], n);
+  if (!b) throw new Error("Block " + n + " not found");
+  return { number: n, timestamp: Number(BigInt(b.timestamp)) };
+}
+
+// First block with timestamp >= ts, searched between lo and hi.
+async function firstBlockAfter(ts, lo, hi) {
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if ((await blockAt(mid)).timestamp >= ts) hi = mid;
+    else lo = mid + 1;
+  }
+  return lo;
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+const lc = (a) => String(a).toLowerCase();
+const round = (v, d) => (v == null || !Number.isFinite(v) ? null : Number(v.toFixed(d)));
+const toFloat = (amount, decimals) => Number(formatUnits(amount, decimals));
+
+function readPrevious() {
+  try {
+    const prev = JSON.parse(readFileSync(OUT, "utf8"));
+    if (prev.schemaVersion !== SCHEMA_VERSION || prev.chainId !== CHAIN_ID || lc(prev.factory) !== lc(FACTORY)) return null;
+    if (!Array.isArray(prev.pools) || !prev.discovery || !Number.isInteger(prev.discovery.scannedToBlock)) return null;
+    return prev;
+  } catch (error) {
+    return null;
+  }
+}
+
+const tokenCache = new Map();
+async function tokenMeta(address, blockTag) {
+  const key = lc(address);
+  if (tokenCache.has(key)) return tokenCache.get(key);
+  const [dec] = await call(erc20Iface, address, "decimals", [], blockTag);
+  let symbol = "";
+  try {
+    [symbol] = await call(erc20Iface, address, "symbol", [], blockTag);
+  } catch (error) {
+    symbol = "";
+  }
+  const meta = { address: getAddress(address), symbol: String(symbol).slice(0, 32), decimals: Number(dec) };
+  tokenCache.set(key, meta);
+  return meta;
+}
+
+// token1 per token0 as a float, from slot0.sqrtPriceX96.
+function spotPrice(sqrtPriceX96, d0, d1) {
+  const s = Number(sqrtPriceX96) / 2 ** 96;
+  return s * s * 10 ** (d0 - d1);
+}
+
+// ---------------------------------------------------------------------------
+// Main
+// ---------------------------------------------------------------------------
+async function main() {
+  const chainId = Number(BigInt(await rpc("eth_chainId", [])));
+  if (chainId !== CHAIN_ID) throw new Error("Wrong chain: " + chainId);
+  const head = Number(BigInt(await rpc("eth_blockNumber", [])));
+  const toBlock = head - CONFIRMATIONS;
+  const tag = "0x" + toBlock.toString(16);
+  const end = await blockAt(toBlock);
+  console.log("Snapshot block", toBlock, new Date(end.timestamp * 1000).toISOString());
+
+  // 1. Pools: previous list + incremental PoolCreated scan.
+  const prev = readPrevious();
+  const known = new Map();
+  let scanFrom = FACTORY_DEPLOY_BLOCK;
+  if (prev) {
+    prev.pools.forEach((p) => known.set(lc(p.address), {
+      address: p.address, token0: p.token0.address, token1: p.token1.address, fee: p.fee,
+      tickSpacing: p.tickSpacing, createdBlock: p.createdBlock
+    }));
+    scanFrom = prev.discovery.scannedToBlock + 1;
+  }
+  const factoryLogs = scanFrom <= toBlock
+    ? await getLogs({ address: FACTORY, topics: [[TOPIC_POOL_CREATED, TOPIC_FEE_ENABLED]] }, scanFrom, toBlock)
+    : [];
+  for (const log of factoryLogs) {
+    if (log.topics[0] !== TOPIC_POOL_CREATED) continue;
+    const ev = factoryIface.parseLog(log);
+    known.set(lc(ev.args.pool), {
+      address: getAddress(ev.args.pool), token0: getAddress(ev.args.token0), token1: getAddress(ev.args.token1),
+      fee: Number(ev.args.fee), tickSpacing: Number(ev.args.tickSpacing), createdBlock: Number(BigInt(log.blockNumber))
+    });
+  }
+  const pools = [...known.values()].sort((a, b) => a.createdBlock - b.createdBlock);
+  if (prev && prev.pools.length > pools.length) throw new Error("Pool list shrank; refusing to write.");
+  console.log("Pools:", pools.length, "(scanned", scanFrom, "→", toBlock + ")");
+
+  // 2. State snapshot at toBlock (read first: public nodes only keep recent state).
+  const states = [];
+  for (const p of pools) {
+    const [onFactory] = await call(factoryIface, FACTORY, "getPool", [p.token0, p.token1, p.fee], tag);
+    if (lc(onFactory) !== lc(p.address)) throw new Error("factory.getPool mismatch for " + p.address);
+    const [t0, t1] = [await tokenMeta(p.token0, tag), await tokenMeta(p.token1, tag)];
+    const slot0 = await call(poolIface, p.address, "slot0", [], tag);
+    const [liquidity] = await call(poolIface, p.address, "liquidity", [], tag);
+    const [b0] = await call(erc20Iface, p.token0, "balanceOf", [p.address], tag);
+    const [b1] = await call(erc20Iface, p.token1, "balanceOf", [p.address], tag);
+    states.push({
+      ...p, t0, t1,
+      sqrtPriceX96: BigInt(slot0[0]), tick: Number(slot0[1]), feeProtocol: Number(slot0[5]),
+      liquidity: BigInt(liquidity), b0: BigInt(b0), b1: BigInt(b1)
+    });
+  }
+
+  // 3. USD prices, same rules as the page: stables = $1, WBNB from the SoneVibe V3
+  // USDT/WBNB pool (PancakeSwap V2 reserves if it has no liquidity), others via a pool vs USDT/WBNB.
+  const prices = new Map();
+  STABLES.forEach((a) => prices.set(a, { usd: 1, source: "stablecoin" }));
+  const ref = states
+    .filter((s) => [lc(s.token0), lc(s.token1)].sort().join() === [lc(USDT), lc(WBNB)].sort().join() && s.liquidity > 0n && s.sqrtPriceX96 > 0n)
+    .sort((a, b) => (b.liquidity > a.liquidity ? 1 : -1))[0];
+  if (ref) {
+    const p = spotPrice(ref.sqrtPriceX96, ref.t0.decimals, ref.t1.decimals);
+    const wbnbUsd = lc(ref.token0) === lc(WBNB) ? p : 1 / p;
+    prices.set(lc(WBNB), { usd: wbnbUsd, source: "SoneVibe V3 pool " + ref.address });
+  } else {
+    const [pair] = await call(v2FactoryIface, PCS_V2_FACTORY, "getPair", [USDT, WBNB], tag);
+    const [r0, r1] = await call(v2PairIface, pair, "getReserves", [], tag);
+    const [t0] = await call(v2PairIface, pair, "token0", [], tag);
+    const wbnbUsd = lc(t0) === lc(USDT) ? Number(r0) / Number(r1) : Number(r1) / Number(r0);
+    prices.set(lc(WBNB), { usd: wbnbUsd, source: "PancakeSwap V2 pair " + getAddress(pair) });
+  }
+  if (!(prices.get(lc(WBNB)).usd > 0)) throw new Error("Invalid WBNB price");
+  for (const base of [lc(USDT), lc(WBNB)]) {
+    for (const s of states.filter((x) => x.liquidity > 0n && x.sqrtPriceX96 > 0n).sort((a, b) => (b.liquidity > a.liquidity ? 1 : -1))) {
+      const is0 = lc(s.token0) === base;
+      const is1 = lc(s.token1) === base;
+      if (!is0 && !is1) continue;
+      const other = lc(is0 ? s.token1 : s.token0);
+      if (prices.has(other)) continue;
+      const p = spotPrice(s.sqrtPriceX96, s.t0.decimals, s.t1.decimals); // token1 per token0
+      const basePerOther = is0 ? 1 / p : p;
+      const usd = basePerOther * prices.get(base).usd;
+      if (Number.isFinite(usd) && usd > 0) prices.set(other, { usd, source: "SoneVibe V3 pool " + s.address });
+    }
+  }
+  const priceOf = (s, side) => {
+    let p0 = prices.has(lc(s.token0)) ? prices.get(lc(s.token0)).usd : null;
+    let p1 = prices.has(lc(s.token1)) ? prices.get(lc(s.token1)).usd : null;
+    const spot = s.sqrtPriceX96 > 0n ? spotPrice(s.sqrtPriceX96, s.t0.decimals, s.t1.decimals) : null;
+    if (p0 == null && p1 != null && spot) p0 = spot * p1;
+    if (p1 == null && p0 != null && spot) p1 = p0 / spot;
+    return side === 0 ? p0 : p1;
+  };
+
+  // 4. 24h Swap logs for every pool.
+  const fromBlock = Math.max(FACTORY_DEPLOY_BLOCK, await firstBlockAfter(end.timestamp - WINDOW_SECONDS, Math.max(FACTORY_DEPLOY_BLOCK, toBlock - 400000), toBlock));
+  const start = await blockAt(fromBlock);
+  const swaps = new Map(pools.map((p) => [lc(p.address), []]));
+  for (let i = 0; i < pools.length; i += 25) {
+    const addresses = pools.slice(i, i + 25).map((p) => p.address);
+    const logs = await getLogs({ address: addresses, topics: [TOPIC_SWAP] }, fromBlock, toBlock);
+    for (const log of logs) {
+      const ev = poolIface.parseLog(log);
+      swaps.get(lc(log.address)).push({ amount0: BigInt(ev.args.amount0), amount1: BigInt(ev.args.amount1) });
+    }
+  }
+
+  // 5. Per-pool and protocol numbers.
+  const outPools = [];
+  const totals = { tvlUsd: 0, volume24hUsd: 0, fees24hUsd: 0, lpFees24hUsd: 0, swaps24h: 0, pools: states.length, pricedPools: 0 };
+  for (const s of states) {
+    const list = swaps.get(lc(s.address));
+    let in0 = 0n, in1 = 0n;
+    for (const sw of list) {
+      if (sw.amount0 > 0n) in0 += sw.amount0;
+      if (sw.amount1 > 0n) in1 += sw.amount1;
+    }
+    // Fees are charged on the input token. feeProtocol: low 4 bits token0, high 4 bits token1 (1/N share).
+    const fee0 = in0 * BigInt(s.fee) / 1000000n;
+    const fee1 = in1 * BigInt(s.fee) / 1000000n;
+    const fp0 = s.feeProtocol % 16;
+    const fp1 = s.feeProtocol >> 4;
+    const lp0 = fp0 ? fee0 - fee0 / BigInt(fp0) : fee0;
+    const lp1 = fp1 ? fee1 - fee1 / BigInt(fp1) : fee1;
+    const p0 = priceOf(s, 0);
+    const p1 = priceOf(s, 1);
+    const priced = p0 != null && p1 != null;
+    const usd = (a0, a1) => (priced ? toFloat(a0, s.t0.decimals) * p0 + toFloat(a1, s.t1.decimals) * p1 : null);
+    const tvlUsd = usd(s.b0, s.b1);
+    const volume24hUsd = usd(in0, in1);
+    const fees24hUsd = usd(fee0, fee1);
+    const lpFees24hUsd = usd(lp0, lp1);
+    const feeApr = priced && tvlUsd > 0 ? lpFees24hUsd * 365 / tvlUsd * 100 : null;
+    if (priced) {
+      totals.pricedPools++;
+      totals.tvlUsd += tvlUsd;
+      totals.volume24hUsd += volume24hUsd;
+      totals.fees24hUsd += fees24hUsd;
+      totals.lpFees24hUsd += lpFees24hUsd;
+    }
+    totals.swaps24h += list.length;
+    outPools.push({
+      address: s.address,
+      token0: { address: s.t0.address, symbol: s.t0.symbol, decimals: s.t0.decimals, usd: round(p0, 8) },
+      token1: { address: s.t1.address, symbol: s.t1.symbol, decimals: s.t1.decimals, usd: round(p1, 8) },
+      fee: s.fee,
+      tickSpacing: s.tickSpacing,
+      createdBlock: s.createdBlock,
+      sqrtPriceX96: s.sqrtPriceX96.toString(),
+      tick: s.tick,
+      liquidity: s.liquidity.toString(),
+      feeProtocol: s.feeProtocol,
+      balances: { token0: formatUnits(s.b0, s.t0.decimals), token1: formatUnits(s.b1, s.t1.decimals) },
+      tvlUsd: round(tvlUsd, 2),
+      swaps24h: list.length,
+      volume24h: { token0: formatUnits(in0, s.t0.decimals), token1: formatUnits(in1, s.t1.decimals), usd: round(volume24hUsd, 2) },
+      fees24h: { token0: formatUnits(fee0, s.t0.decimals), token1: formatUnits(fee1, s.t1.decimals), usd: round(fees24hUsd, 4), lpUsd: round(lpFees24hUsd, 4) },
+      feeApr: round(feeApr, 4)
+    });
+  }
+  const anyPriced = totals.pricedPools > 0;
+  const result = {
+    schemaVersion: SCHEMA_VERSION,
+    chainId: CHAIN_ID,
+    factory: FACTORY,
+    updatedAt: end.timestamp,
+    updatedAtIso: new Date(end.timestamp * 1000).toISOString(),
+    window: { seconds: WINDOW_SECONDS, fromBlock, toBlock, fromTimestamp: start.timestamp, toTimestamp: end.timestamp },
+    discovery: { deployBlock: FACTORY_DEPLOY_BLOCK, scannedToBlock: toBlock },
+    prices: Object.fromEntries([...prices.entries()].map(([a, v]) => [getAddress(a), { usd: round(v.usd, 8), source: v.source }])),
+    notes: [
+      "TVL = token balances held by each pool contract, valued with on-chain prices.",
+      "Volume = sum of swap input amounts in the window, valued at the current on-chain price.",
+      "Fees = volume x fee tier; lpUsd excludes the protocol share (slot0.feeProtocol).",
+      "Fee APR = LP fees (24h) x 365 / TVL. Variable, not guaranteed.",
+      "Totals include only pools whose tokens have an on-chain USD price."
+    ],
+    totals: {
+      tvlUsd: anyPriced ? round(totals.tvlUsd, 2) : null,
+      volume24hUsd: anyPriced ? round(totals.volume24hUsd, 2) : null,
+      fees24hUsd: anyPriced ? round(totals.fees24hUsd, 4) : null,
+      lpFees24hUsd: anyPriced ? round(totals.lpFees24hUsd, 4) : null,
+      feeApr: anyPriced && totals.tvlUsd > 0 ? round(totals.lpFees24hUsd * 365 / totals.tvlUsd * 100, 4) : null,
+      swaps24h: totals.swaps24h,
+      pools: totals.pools,
+      pricedPools: totals.pricedPools
+    },
+    pools: outPools
+  };
+  validate(result);
+
+  const material = isMaterial(prev, result);
+  // Without material changes, still refresh about hourly so the page never shows the file as stale (> 2h).
+  const refreshDue = !prev || end.timestamp - Number(prev.updatedAt) >= REFRESH_SECONDS;
+  const commit = material || refreshDue;
+  mkdirSync(dirname(OUT), { recursive: true });
+  const tmp = OUT + ".tmp";
+  writeFileSync(tmp, JSON.stringify(result, null, 2) + "\n");
+  renameSync(tmp, OUT);
+  console.log("Wrote", OUT, "| pools", result.pools.length, "| swaps24h", totals.swaps24h,
+    "| TVL $" + result.totals.tvlUsd, "| vol24h $" + result.totals.volume24hUsd, "| material", material, "| commit", commit);
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, "commit=" + commit + "\n");
+}
+
+function validate(r) {
+  const finiteOrNull = (v) => v === null || (typeof v === "number" && Number.isFinite(v) && v >= 0);
+  if (!(r.window.fromBlock <= r.window.toBlock)) throw new Error("Bad window");
+  if (!Object.values(r.totals).every(finiteOrNull)) throw new Error("Bad totals");
+  for (const p of r.pools) {
+    if (![p.tvlUsd, p.volume24h.usd, p.fees24h.usd, p.fees24h.lpUsd, p.feeApr].every(finiteOrNull)) throw new Error("Bad numbers for pool " + p.address);
+  }
+}
+
+// A change is "material" when the pool set or swap counts change, or a USD figure moves by more than 1%.
+function isMaterial(prev, next) {
+  if (!prev || prev.pools.length !== next.pools.length) return true;
+  const near = (a, b) => (a == null && b == null) || (a != null && b != null && Math.abs(a - b) <= Math.max(0.01, Math.abs(b) * 0.01));
+  const byAddr = new Map(prev.pools.map((p) => [lc(p.address), p]));
+  for (const p of next.pools) {
+    const o = byAddr.get(lc(p.address));
+    if (!o || o.swaps24h !== p.swaps24h || !near(o.tvlUsd, p.tvlUsd) || !near(o.volume24h.usd, p.volume24h.usd)) return true;
+  }
+  return !near(prev.totals.tvlUsd, next.totals.tvlUsd) || !near(prev.totals.volume24hUsd, next.totals.volume24hUsd);
+}
+
+main().catch((error) => {
+  console.error("v3-stats failed, output not written:", error && error.stack ? error.stack : error);
+  process.exit(1);
+});

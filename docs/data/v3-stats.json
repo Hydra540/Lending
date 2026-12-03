@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "chainId": 56,
+  "factory": "0xE8F28c9702526A309EF7B74c3B9d7579861b5fe0",
+  "updatedAt": 1796282467,
+  "updatedAtIso": "2026-12-03T07:21:07.000Z",
+  "window": {
+    "seconds": 86400,
+    "fromBlock": 137120115,
+    "toBlock": 137148992,
+    "fromTimestamp": 1796269465,
+    "toTimestamp": 1796282467
+  },
+  "discovery": {
+    "deployBlock": 137120115,
+    "scannedToBlock": 137148992
+  },
+  "prices": {
+    "0x55d398326f99059fF775485246999027B3197955": {
+      "usd": 1,
+      "source": "stablecoin"
+    },
+    "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d": {
+      "usd": 1,
+      "source": "stablecoin"
+    },
+    "0xe9e7CEA3DedcA5984780Bafc599bD69ADd087D56": {
+      "usd": 1,
+      "source": "stablecoin"
+    },
+    "0xc5f0f7b66764F6ec8C8Dff7BA683102295E16409": {
+      "usd": 1,
+      "source": "stablecoin"
+    },
+    "0x8d0D000Ee44948FC98c9B98A4FA4921476f08B0d": {
+      "usd": 1,
+      "source": "stablecoin"
+    },
+    "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c": {
+      "usd": 547.69559517,
+      "source": "SoneVibe V3 pool 0x4d6D27e419181d384BB56D884E917eda1E5aCD6E"
+    }
+  },
+  "notes": [
+    "TVL = token balances held by each pool contract, valued with on-chain prices.",
+    "Volume = sum of swap input amounts in the window, valued at the current on-chain price.",
+    "Fees = volume x fee tier; lpUsd excludes the protocol share (slot0.feeProtocol).",
+    "Fee APR = LP fees (24h) x 365 / TVL. Variable, not guaranteed.",
+    "Totals include only pools whose tokens have an on-chain USD price."
+  ],
+  "totals": {
+    "tvlUsd": 19.67,
+    "volume24hUsd": 10.92,
+    "fees24hUsd": 0.0055,
+    "lpFees24hUsd": 0.0055,
+    "feeApr": 10.1341,
+    "swaps24h": 7,
+    "pools": 1,
+    "pricedPools": 1
+  },
+  "pools": [
+    {
+      "address": "0x4d6D27e419181d384BB56D884E917eda1E5aCD6E",
+      "token0": {
+        "address": "0x55d398326f99059fF775485246999027B3197955",
+        "symbol": "USDT",
+        "decimals": 18,
+        "usd": 1
+      },
+      "token1": {
+        "address": "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c",
+        "symbol": "WBNB",
+        "decimals": 18,
+        "usd": 547.69559517
+      },
+      "fee": 500,
+      "tickSpacing": 10,
+      "createdBlock": 137129661,
+      "sqrtPriceX96": "3385399764624604654464913134",
+      "tick": -63061,
+      "liquidity": "41409733218359754195",
+      "feeProtocol": 0,
+      "balances": {
+        "token0": "0.017192137000763502",
+        "token1": "0.035881424244986471"
+      },
+      "tvlUsd": 19.67,
+      "swaps24h": 7,
+      "volume24h": {
+        "token0": "0.535264632445586465",
+        "token1": "0.018964777512597478",
+        "usd": 10.92
+      },
+      "fees24h": {
+        "token0": "0.000267632316222793",
+        "token1": "0.000009482388756298",
+        "usd": 0.0055,
+        "lpUsd": 0.0055
+      },
+      "feeApr": 10.1341
+    }
+  ]
+}

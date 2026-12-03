@@ -81,6 +81,11 @@
           <div class="stat-value" id="statVerified"><span class="v3-skel v3-skel-lg"></span></div>
           <div class="v3-stat-sub" id="statVerifiedSub">Checked on-chain when the page loads.</div>
         </div>
+        <div class="glass-panel stat-card">
+          <h3>24h volume</h3>
+          <div class="stat-value" id="statVolume"><span class="v3-skel v3-skel-lg"></span></div>
+          <div class="v3-stat-sub" id="statVolumeSub">From BNB Chain swap logs.</div>
+        </div>
       </div>
 
       <div id="deployBanner" class="v3-banner" role="status">
@@ -165,6 +170,7 @@
             <div class="detail-row"><span id="limitLabel">Minimum received</span><span id="minReceivedDisplay">—</span></div>
             <div class="detail-row"><span>Route</span><span id="routeDisplay" class="v3-route">—</span></div>
             <div class="detail-row" id="tvlRow" hidden><span>Pool TVL</span><span id="tvlDisplay" class="v3-tvl-val"></span></div>
+            <div class="detail-row" id="pairStatsRow" hidden><span>Pool 24h</span><span id="pairStatsDisplay" class="v3-tvl-val"></span></div>
             <div class="detail-row"><span>Max slippage</span><span id="slipDetail">0.5%</span></div>
             <div class="detail-row"><span>Deadline</span><span>20 minutes</span></div>
             <details class="v3-more">
@@ -204,7 +210,7 @@
           </div>
           <p class="v3-subtitle">Pools found on the SoneVibe V3 factory for the listed tokens, read live from BNB Chain.<i class="v3-info" tabindex="0" role="img" aria-label="How this is calculated" title="Every listed token pair is checked on every enabled fee tier with factory.getPool. TVL is the tokens held by the pool contract, valued with on-chain prices.">i</i></p>
           <div id="poolList" class="v3-pool-list v3-mt-14" aria-live="polite"></div>
-          <p class="v3-note" id="poolNote">24h volume and APR are not shown: they need a trade history indexer, and this page uses only live on-chain reads.</p>
+          <p class="v3-note" id="poolNote">Price and TVL are read live. 24h volume, fees and fee APR come from BNB Chain swap logs, rebuilt about every 15 minutes; they are hidden when that data is older than 2 hours. Fee APR is variable, not guaranteed, and shown as — for pools under $1,000 TVL.</p>
         </div>
       </section>
 

@@ -2139,6 +2139,130 @@
     return text;
   }
 
+
+  // ---- 24h stats: same-origin static file built from BNB Chain logs by .github/workflows/v3-stats.yml ----
+  const STATS_URL = "data/v3-stats.json";
+  const STATS_MAX_AGE_S = 2 * 3600;
+  // Fee APR is shown only when it is meaningful: below this pool TVL a few dollars of fees give absurd numbers.
+  const STATS_MIN_APR_TVL = 1000;
+
+  function finiteOrNull(x) {
+    return x == null || (typeof x === "number" && Number.isFinite(x));
+  }
+
+  function parseStats(json) {
+    if (!json || json.schemaVersion !== 1 || json.chainId !== V3_CONFIG.chainId) return null;
+    if (String(json.factory || "").toLowerCase() !== V3_CONFIG.UniswapV3Factory.toLowerCase()) return null;
+    const at = Number(json.updatedAt);
+    if (!Number.isFinite(at) || at <= 0 || at * 1000 > Date.now() + 10 * 60 * 1000) return null;
+    const t = json.totals;
+    if (!t || !["tvlUsd", "volume24hUsd", "fees24hUsd", "lpFees24hUsd", "feeApr"].every((k) => finiteOrNull(t[k]))) return null;
+    if (!Array.isArray(json.pools)) return null;
+    const pools = {};
+    for (const p of json.pools) {
+      if (!p || typeof p.address !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(p.address)) return null;
+      if (!finiteOrNull(p.tvlUsd) || !finiteOrNull(p.feeApr) || !p.volume24h || !finiteOrNull(p.volume24h.usd)
+        || !p.fees24h || !finiteOrNull(p.fees24h.usd) || !finiteOrNull(p.fees24h.lpUsd) || !Number.isInteger(p.swaps24h)) return null;
+      pools[p.address.toLowerCase()] = p;
+    }
+    return { data: json, pools, updatedAt: at * 1000 };
+  }
+
+  function statsFresh() {
+    const st = state.stats;
+    return !!(st && st.status === "ok" && Date.now() - st.updatedAt <= STATS_MAX_AGE_S * 1000);
+  }
+
+  // Fresh 24h stats for one pool, or null (missing, stale or unknown pool).
+  function poolStats(address) {
+    if (!address || !statsFresh()) return null;
+    return state.stats.pools[String(address).toLowerCase()] || null;
+  }
+
+  function aprText(entry) {
+    if (!entry || entry.feeApr == null || entry.tvlUsd == null || entry.tvlUsd < STATS_MIN_APR_TVL || !entry.swaps24h) return "—";
+    if (entry.feeApr > 999) return ">999%";
+    return entry.feeApr.toFixed(2) + "%";
+  }
+
+  const APR_TITLE = "Variable, not guaranteed. Based on last 24h fees earned by LPs × 365 ÷ pool TVL. Shown as — when the pool TVL is below $"
+    + STATS_MIN_APR_TVL.toLocaleString("en-US") + " or there were no swaps in 24h.";
+
+  function statsUsd(value) {
+    return value == null ? "Not priced" : value === 0 ? "$0.00" : approxUsd(value);
+  }
+
+  function statsAgeText() {
+    return state.stats && state.stats.updatedAt ? "Updated " + timeAgo(state.stats.updatedAt) : "";
+  }
+
+  // One-line 24h summary for a pool ("24h vol ≈ $10.92 · Fees < $0.01 · APR —"), or "" when unavailable.
+  function poolStatsLine(address) {
+    const e = poolStats(address);
+    if (!e) return "";
+    return "24h vol " + statsUsd(e.volume24h.usd) + " · Fees " + statsUsd(e.fees24h.usd) + " · APR " + aprText(e);
+  }
+
+  async function loadStats() {
+    let next;
+    try {
+      const res = await fetch(STATS_URL, { cache: "no-cache" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const parsed = parseStats(await res.json());
+      next = parsed ? Object.assign({ status: "ok" }, parsed) : { status: "invalid" };
+    } catch (error) {
+      next = { status: "missing" };
+    }
+    state.stats = next;
+    renderStatsCard();
+    renderPairStats();
+    if (state.poolRows) renderPoolRows();
+  }
+
+  function renderStatsCard() {
+    const value = $("statVolume");
+    const sub = $("statVolumeSub");
+    if (!value || !sub) return;
+    const st = state.stats;
+    value.title = "";
+    if (!st) return;
+    if (st.status !== "ok") {
+      value.textContent = "—";
+      sub.textContent = "24h stats unavailable. Live on-chain TVL is shown per pool.";
+      return;
+    }
+    if (!statsFresh()) {
+      value.textContent = "—";
+      sub.textContent = "24h stats are out of date (" + statsAgeText().toLowerCase() + "). Live on-chain TVL is shown per pool.";
+      return;
+    }
+    const t = st.data.totals;
+    value.textContent = statsUsd(t.volume24hUsd);
+    value.title = t.swaps24h + " swaps in the last 24h across " + t.pricedPools + " priced pool(s). Valued at the current on-chain price.";
+    sub.textContent = "Fees " + statsUsd(t.fees24hUsd) + " · TVL " + statsUsd(t.tvlUsd) + " · " + statsAgeText();
+    sub.title = "Built from BNB Chain swap logs every ~15 min. TVL = tokens held by the pools, valued with on-chain prices.";
+  }
+
+  function setPairStats(row, el, address) {
+    if (!row || !el) return;
+    const text = poolStatsLine(address);
+    el.textContent = text;
+    el.title = text ? APR_TITLE + " " + statsAgeText() + "." : "";
+    row.hidden = !text;
+  }
+
+  function renderPairStats() {
+    setPairStats($("pairStatsRow"), $("pairStatsDisplay"), state.swapStatsPool);
+    setPairStats($("mintStatsRow"), $("mintStatsDisplay"), state.mintPool && state.mintPool.address);
+  }
+
+  function renderPoolRows() {
+    const box = $("poolList");
+    if (!box || !state.poolRows || !state.poolRows.length) return;
+    box.textContent = "";
+    state.poolRows.forEach((row) => box.appendChild(poolCard(row)));
+  }
+
   // Fills `el` with the pool TVL; hides it when the value cannot be read.
   async function fillTvl(el, row, pool, tokenA, tokenB) {
     const token = String(Date.now() + Math.random());
@@ -2167,6 +2291,8 @@
     const row = $("tvlRow");
     if (!state.tokenIn || !state.tokenOut || isWrap() || sameToken(state.tokenIn, state.tokenOut)) {
       fillTvl(el, row, null);
+      state.swapStatsPool = null;
+      renderPairStats();
       return;
     }
     let target = pool;
@@ -2178,6 +2304,8 @@
       }
       if (target && target.sqrtPrice === 0n) target = null;
     }
+    state.swapStatsPool = target ? target.address : null;
+    renderPairStats();
     fillTvl(el, row, target, state.tokenIn, state.tokenOut);
   }
 
@@ -2384,6 +2512,8 @@
       state.quoting = false;
       state.quoteError = explain(error);
       fillTvl($("tvlDisplay"), $("tvlRow"), null);
+      state.swapStatsPool = null;
+      renderPairStats();
       renderFees();
       setStatus("swapStatus", explain(error));
     } finally {
@@ -3303,6 +3433,15 @@
       row.appendChild(value);
       el.appendChild(row);
       fillTvl(value, row, state.mintPool, state.mintA, state.mintB);
+      const statsRow = document.createElement("div");
+      statsRow.className = "v3-tvl";
+      statsRow.id = "mintStatsRow";
+      statsRow.hidden = true;
+      const statsValue = document.createElement("span");
+      statsValue.id = "mintStatsDisplay";
+      statsRow.appendChild(statsValue);
+      el.appendChild(statsRow);
+      setPairStats(statsRow, statsValue, state.mintPool.address);
       return;
     }
     el.textContent = "No " + feeLabel(state.mintFee) + " pool exists yet for " + pair.meta0.symbol + " / " + pair.meta1.symbol
@@ -4480,6 +4619,7 @@
       }));
       if (seq !== state.poolsSeq) return;
       rows.sort((x, y) => (y.usd || 0) - (x.usd || 0) || (y.pool.liquidity > x.pool.liquidity ? 1 : -1));
+      state.poolRows = rows;
       box.textContent = "";
       if (!rows.length) {
         const empty = document.createElement("div");
@@ -4547,6 +4687,12 @@
     else if (row.b0 != null && row.b1 != null) stat("TVL", "Not priced", "No on-chain USD price for these tokens");
     if (row.b0 != null && row.b1 != null) {
       stat("Pool balances", fmtAmount(row.b0, pair.meta0.decimals, 5) + " " + displaySymbol(pair.meta0) + " + " + fmtAmount(row.b1, pair.meta1.decimals, 5) + " " + displaySymbol(pair.meta1));
+    }
+    const daily = poolStats(pool.address);
+    if (daily) {
+      stat("24h volume", statsUsd(daily.volume24h.usd), daily.swaps24h + " swaps in the last 24h, valued at the current on-chain price. " + statsAgeText() + ".");
+      stat("24h fees", statsUsd(daily.fees24h.usd), "24h volume × " + feeLabel(req.fee) + " fee tier. " + statsAgeText() + ".");
+      stat("Fee APR", aprText(daily), APR_TITLE);
     }
     card.appendChild(stats);
     const actions = document.createElement("div");
@@ -4976,13 +5122,15 @@
     renderBanners();
     syncButtons();
     setInterval(quoteTicker, 1000);
+    loadStats();
+    setInterval(loadStats, 5 * 60 * 1000);
   }
 
   // Everything that reads the chain on load; safe to run again from "Retry".
   async function startData() {
     if (state.starting) return;
     state.starting = true;
-    // No TVL, volume or APR figures: this page shows only values read from the chain.
+    // 24h volume, fees and APR come only from the same-origin stats file (built from chain logs); TVL is read live.
     state.verifyingContracts = true;
     state.verifyError = null;
     renderBanners();

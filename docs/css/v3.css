@@ -103,7 +103,7 @@ button.btn-primary-pro.is-danger { background: linear-gradient(135deg, #dc2626, 
 .v3-pool-info strong { color: #fff; }
 .v3-pool-info a { color: #c4b5fd; }
 .v3-tvl { margin-top: 4px; color: var(--text-main, #e5e7eb); }
-.v3-tvl[hidden], #tvlRow[hidden] { display: none; }
+.v3-tvl[hidden], #tvlRow[hidden], #pairStatsRow[hidden] { display: none; }
 .v3-tvl-val { text-align: right; overflow-wrap: anywhere; }
 
 /* Range bar */

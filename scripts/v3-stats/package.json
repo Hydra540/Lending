@@ -1,0 +1,13 @@
+{
+  "name": "sonevibe-v3-stats",
+  "private": true,
+  "description": "Builds docs/data/v3-stats.json (TVL, 24h volume, fees, fee APR) from SoneVibe V3 on-chain events.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "node index.mjs"
+  },
+  "dependencies": {
+    "ethers": "6.13.4"
+  }
+}
