@@ -5,7 +5,7 @@
   <title>SoneVibe Docs | DEX on BNB Chain</title>
   <link rel="canonical" href="https://sonevibe.github.io/Lending/docs.html">
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <meta name="description" content="Official SoneVibe documentation: how the DEX and liquidity pools work. BNB Chain is the main chain. Arbitrum One also runs the DEX. Live parameters and contract addresses.">
+  <meta name="description" content="Official SoneVibe documentation: how the DEX, SoneVibe DEX V3 and liquidity pools work. BNB Chain is the main chain. Arbitrum One also runs the DEX. Live parameters and contract addresses.">
   <meta property="og:type" content="article">
   <meta property="og:title" content="SoneVibe Docs">
   <meta property="og:description" content="How SoneVibe works: fees, formulas, risk parameters, admin controls and every contract address — read live from the chain.">
@@ -168,6 +168,7 @@
         <div class="dc-toc-group">Products</div>
         <a href="#swap">Swap</a>
         <a href="#liquidity">Liquidity & APR</a>
+        <a href="#dex-v3">SoneVibe DEX V3</a>
         <a href="#coming-soon">Coming soon</a>
         <div class="dc-toc-group">Reference</div>
         <a href="#tokens">Tokens</a>
@@ -195,6 +196,7 @@
         <div class="dc-cards">
           <a class="dc-card" href="#swap"><b>SoneVibe DEX</b><span>Constant-product AMM with a flat 0.25% fee.</span></a>
           <a class="dc-card" href="#liquidity"><b>Liquidity pools</b><span>Earn 5/6 of every swap fee, auto-compounded.</span></a>
+          <a class="dc-card" href="#dex-v3"><b>SoneVibe DEX V3</b><span>Concentrated liquidity in the price range you choose.</span></a>
           <a class="dc-card" href="#coming-soon"><b>Coming soon</b><span>Lending is coming soon on BNB Chain.</span></a>
         </div>
         <p>You always interact with the smart contracts directly from your own wallet. SoneVibe never holds your private keys, and there is no off-chain order book or database: balances, prices and statistics in the app come from the chain.</p>
@@ -242,7 +244,7 @@ amountOut       = amountInWithFee × reserveOut / (reserveIn × 10000 + amountIn
         </table></div>
         <h3>Routing</h3>
         <p>The app swaps through the <b>direct pool</b> between the two tokens you pick (for example ETH → USDT on BNB Chain). If a pair has no pool, swap through a common token such as USDT in two steps. The router contract itself supports multi-hop paths, and automatic routing in the app is on the roadmap.</p>
-        <div class="dc-note info">Token approvals from the Swap page are unlimited, so you only approve each token once. You can review or revoke them at any time from your wallet or the block explorer's token-approval tool.</div>
+        <div class="dc-note info">Token approvals from the Swap page are unlimited, so you only approve each token once. You can review or revoke them at any time from your wallet or the block explorer's token-approval tool. <a href="#dex-v3">SoneVibe DEX V3</a> works differently: it approves only the exact amount of each action.</div>
       </section>
 
       <!-- ============ LIQUIDITY ============ -->
@@ -271,6 +273,99 @@ APY     = (1 + APR / 365)^365 − 1</pre>
         <p class="muted" style="color:var(--text-muted)">Formula: <code>IL = 2·√r / (1 + r) − 1</code>, where <code>r</code> is the price ratio change. The same numbers apply if the price falls by the same factor.</p>
       </section>
 
+      <!-- ============ DEX V3 ============ -->
+      <section class="dc-sec" id="dex-v3">
+        <h2>SoneVibe DEX V3 <a class="anchor" href="#dex-v3" aria-label="Link to SoneVibe DEX V3">#</a></h2>
+        <p><a href="v3.html">SoneVibe DEX V3</a> is the concentrated-liquidity DEX on BNB Chain. It runs next to the original SoneVibe DEX (V2): same wallet, separate pools. Use it to swap, or to provide liquidity in a price range you choose.</p>
+        <h3>Concentrated liquidity</h3>
+        <p>In V2 your liquidity is spread over every possible price. In V3 you pick a <b>minimum and maximum price</b>. Your tokens only work while the pool price is inside that range, so the same amount of capital earns more fees — as long as the price stays in range.</p>
+        <div class="dc-table-wrap"><table class="dc-table">
+          <thead><tr><th></th><th>DEX V2</th><th>DEX V3</th></tr></thead>
+          <tbody>
+            <tr><td>Price range</td><td>Full range, always</td><td>You choose (full range is also possible)</td></tr>
+            <tr><td>Swap fee</td><td class="num">0.25%</td><td class="num">0.05%, 0.3% or 1% (fee tier of the pool)</td></tr>
+            <tr><td>Your position</td><td>LP tokens (ERC-20)</td><td>An NFT, one per position</td></tr>
+            <tr><td>Fees</td><td>Auto-compounded in the pool</td><td>Accrue separately; you <b>Collect</b> them</td></tr>
+            <tr><td>Management</td><td>Set and forget</td><td>Active: re-range when the price leaves your range</td></tr>
+            <tr><td>Token approvals</td><td>Unlimited (Swap page)</td><td><b>Exact amount</b> for each action</td></tr>
+          </tbody>
+        </table></div>
+        <h3>Fee tiers</h3>
+        <p>Each pool has one fee tier, charged on the input of every swap. Only tiers enabled on the SoneVibe V3 factory are shown in the app:</p>
+        <div class="dc-table-wrap"><table class="dc-table">
+          <thead><tr><th>Fee tier</th><th>Tick spacing</th><th>Typical use</th></tr></thead>
+          <tbody>
+            <tr><td class="num"><b>0.05%</b></td><td class="num">10</td><td>Stable or highly correlated pairs</td></tr>
+            <tr><td class="num"><b>0.3%</b></td><td class="num">60</td><td>Most pairs</td></tr>
+            <tr><td class="num"><b>1%</b></td><td class="num">200</td><td>Volatile or exotic pairs</td></tr>
+          </tbody>
+        </table></div>
+        <p>Today <b>100% of the swap fee goes to liquidity providers</b> in range, in proportion to their active liquidity. The protocol share is switched off on every pool (<code>feeProtocol = 0</code>). The factory owner can switch on a protocol share of at most 1/4 of the fee per pool; see <a href="#security">Security</a>.</p>
+        <h3>Swap</h3>
+        <ol>
+          <li>Open <a href="v3.html">SoneVibe DEX V3</a> and connect your wallet on BNB Chain.</li>
+          <li>Pick the two tokens and an amount. <b>Auto</b> checks every enabled fee tier, plus two-hop routes through WBNB or USDT, and uses the best quote from the on-chain quoter.</li>
+          <li>Review the minimum received, price impact and route, then confirm.</li>
+        </ol>
+        <p>You can pay with or receive native <b>BNB</b>: the app wraps or unwraps it inside the same transaction, so there is no extra step and no approval for BNB.</p>
+        <h3>Create a position</h3>
+        <ol>
+          <li>Go to <b>New position</b>, pick the pair and fee tier.</li>
+          <li>Set the price range: full range, a preset, or your own minimum and maximum.</li>
+          <li>Enter an amount for one token; the app calculates the other from the current price. If your range is entirely above or below the current price, you deposit only one token.</li>
+          <li>Review and confirm. You receive the position as an NFT in your wallet.</li>
+        </ol>
+        <h3>Manage a position</h3>
+        <ul>
+          <li><b>Add liquidity</b> to an existing position in the same range. The panel shows your wallet balances with 25% / 50% / 75% / Max shortcuts.</li>
+          <li><b>Remove liquidity</b>: choose a percentage. Your tokens and any unclaimed fees are sent to your wallet in one transaction. At 100% you can also burn the empty NFT.</li>
+          <li><b>Collect fees</b> at any time without touching your liquidity. Turn on <b>Receive as BNB</b> to get native BNB instead of WBNB.</li>
+          <li>Positions are read from the chain. You can also view any address in read-only mode without connecting.</li>
+        </ul>
+        <h3>In range and out of range</h3>
+        <p><b>In range</b>: the current price is between your minimum and maximum. Your position holds both tokens and earns fees.</p>
+        <p><b>Out of range</b>: the price has left your range. Your position is now 100% one token and <b>earns no fees</b> until the price comes back. Nothing is lost or liquidated; you can wait, or remove the liquidity and open a new position around the current price.</p>
+        <h3>Wallet prompts to expect</h3>
+        <div class="dc-table-wrap"><table class="dc-table">
+          <thead><tr><th>Step</th><th>When</th><th>What it does</th></tr></thead>
+          <tbody>
+            <tr><td>Approve token</td><td>Only if the current allowance is lower than the amount, and never for native BNB</td><td>Lets the SoneVibe V3 contract (swap router or position manager) move <b>exactly</b> this amount. Never unlimited.</td></tr>
+            <tr><td>Reset approval to 0</td><td>Rarely: only for tokens that refuse to change a non-zero allowance</td><td>Sets the old allowance to 0 so the exact approval can follow.</td></tr>
+            <tr><td>Main transaction</td><td>Always, once</td><td>The swap, new position, add, remove or collect itself.</td></tr>
+          </tbody>
+        </table></div>
+        <p>So a typical action is one to three prompts: up to one approval per ERC-20 token that needs it, then a single transaction. The app shows each step before your wallet opens, and checks that your wallet is on BNB Chain (chain ID 56) before every transaction. SoneVibe never asks for a signature-only message, a permit or an &ldquo;approve all NFTs&rdquo; permission.</p>
+        <h3>Protection when the price moves</h3>
+        <p>Every swap and liquidity change carries <b>minimum amounts</b> (from your slippage tolerance, 0.5% by default) and a <b>20-minute deadline</b>. If the price moves past your tolerance or the transaction is mined too late, the contract <b>reverts</b>: nothing is swapped or deposited and your tokens stay in your wallet. You only pay the gas for the failed transaction. Unused BNB sent with a transaction is refunded in the same transaction.</p>
+        <h3>Risks specific to V3</h3>
+        <ul>
+          <li><b>Amplified impermanent loss.</b> A narrow range earns more fees but also loses more value than V2 when the price moves inside it.</li>
+          <li><b>No fees out of range.</b> If the price leaves your range, your position stops earning until it returns.</li>
+          <li><b>Fee APR is variable, not guaranteed.</b> It is shown only for pools with enough liquidity and recent volume, from the last 24 hours of real swaps.</li>
+          <li><b>The NFT is the position.</b> Whoever holds the NFT controls the liquidity. Sending it to another wallet sends the position.</li>
+        </ul>
+        <h3>Contracts</h3>
+        <p>BNB Chain (chain ID 56). Built from the open-source Uniswap v3-core 1.0.0 and v3-periphery 1.3.0 code without modifications; the deployed bytecode of each contract matches that build.</p>
+        <div class="dc-table-wrap"><table class="dc-table">
+          <thead><tr><th>Contract</th><th>Address</th></tr></thead>
+          <tbody>
+            <tr><td>Factory</td><td><span class="dc-addr"><a href="https://bscscan.com/address/0xE8F28c9702526A309EF7B74c3B9d7579861b5fe0" target="_blank" rel="noopener"><span class="full">0xE8F28c9702526A309EF7B74c3B9d7579861b5fe0</span><span class="short">0xE8F2…5fe0</span> ↗</a><button type="button" class="dc-copy" data-copy="0xE8F28c9702526A309EF7B74c3B9d7579861b5fe0" aria-label="Copy address">Copy</button></span></td></tr>
+            <tr><td>Swap router</td><td><span class="dc-addr"><a href="https://bscscan.com/address/0xfb1c199B8C6F906F86961E9b6943edE918Bf454c" target="_blank" rel="noopener"><span class="full">0xfb1c199B8C6F906F86961E9b6943edE918Bf454c</span><span class="short">0xfb1c…454c</span> ↗</a><button type="button" class="dc-copy" data-copy="0xfb1c199B8C6F906F86961E9b6943edE918Bf454c" aria-label="Copy address">Copy</button></span></td></tr>
+            <tr><td>Position manager (NFT)</td><td><span class="dc-addr"><a href="https://bscscan.com/address/0x15E861a0b6f6AD1646a3002cfA924D59b114663C" target="_blank" rel="noopener"><span class="full">0x15E861a0b6f6AD1646a3002cfA924D59b114663C</span><span class="short">0x15E8…663C</span> ↗</a><button type="button" class="dc-copy" data-copy="0x15E861a0b6f6AD1646a3002cfA924D59b114663C" aria-label="Copy address">Copy</button></span></td></tr>
+            <tr><td>Quoter</td><td><span class="dc-addr"><a href="https://bscscan.com/address/0x923dc2618Ba7ADe88f9e8CF41b9dF8ea581b3F94" target="_blank" rel="noopener"><span class="full">0x923dc2618Ba7ADe88f9e8CF41b9dF8ea581b3F94</span><span class="short">0x923d…3F94</span> ↗</a><button type="button" class="dc-copy" data-copy="0x923dc2618Ba7ADe88f9e8CF41b9dF8ea581b3F94" aria-label="Copy address">Copy</button></span></td></tr>
+            <tr><td>Position descriptor</td><td><span class="dc-addr"><a href="https://bscscan.com/address/0xBC18B814b5230a2F25f4D4118E21F343510c83D3" target="_blank" rel="noopener"><span class="full">0xBC18B814b5230a2F25f4D4118E21F343510c83D3</span><span class="short">0xBC18…83D3</span> ↗</a><button type="button" class="dc-copy" data-copy="0xBC18B814b5230a2F25f4D4118E21F343510c83D3" aria-label="Copy address">Copy</button></span></td></tr>
+            <tr><td>NFT descriptor library</td><td><span class="dc-addr"><a href="https://bscscan.com/address/0xFA86B4BFc333eB7aCCa21E1099f72628076756C3" target="_blank" rel="noopener"><span class="full">0xFA86B4BFc333eB7aCCa21E1099f72628076756C3</span><span class="short">0xFA86…56C3</span> ↗</a><button type="button" class="dc-copy" data-copy="0xFA86B4BFc333eB7aCCa21E1099f72628076756C3" aria-label="Copy address">Copy</button></span></td></tr>
+            <tr><td>WBNB</td><td><span class="dc-addr"><a href="https://bscscan.com/address/0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c" target="_blank" rel="noopener"><span class="full">0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c</span><span class="short">0xbb4C…095c</span> ↗</a><button type="button" class="dc-copy" data-copy="0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c" aria-label="Copy address">Copy</button></span></td></tr>
+          </tbody>
+        </table></div>
+        <h3>DEX V3 FAQ</h3>
+        <details class="dc-faq"><summary>V2 or V3: which should I use?</summary><p>V2 if you want a simple, full-range position with fees compounded automatically. V3 if you are ready to choose a price range and watch it, in exchange for more fees per dollar while in range. You can use both; see the switch on <a href="pools.html">Liquidity Pools</a>.</p></details>
+        <details class="dc-faq"><summary>Why is my position not earning fees?</summary><p>It is probably out of range: the pool price is outside your minimum and maximum. The position card shows &ldquo;Out of range&rdquo;.</p></details>
+        <details class="dc-faq"><summary>Why did the wallet ask for an approval again?</summary><p>V3 approvals are for the exact amount of each action, so a new action with a larger amount needs a new approval. This keeps your exposure to the contracts limited to what you are actually using.</p></details>
+        <details class="dc-faq"><summary>My add-liquidity transaction failed. Did I lose tokens?</summary><p>No. A failed transaction reverts completely; only the gas is spent. It usually means the price moved past your slippage tolerance. Review the new amounts and try again.</p></details>
+        <details class="dc-faq"><summary>Where are my fees?</summary><p>Unclaimed fees are shown on each position card under <b>Positions</b>. Press <b>Collect</b> to send them to your wallet.</p></details>
+      </section>
+
       <!-- ============ COMING SOON ============ -->
       <section class="dc-sec" id="coming-soon">
         <h2>Coming soon <a class="anchor" href="#coming-soon" aria-label="Link to Coming soon">#</a></h2>
@@ -284,6 +379,7 @@ APY     = (1 + APR / 365)^365 − 1</pre>
           <thead><tr><th>Token</th><th>Role</th><th>Supply</th></tr></thead>
           <tbody>
             <tr><td><b>LP tokens</b></td><td>Your share of a SoneVibe DEX pool, ERC-20, redeemable at any time.</td><td class="num">Per pool</td></tr>
+            <tr><td><b>V3 position NFT</b></td><td>One SoneVibe DEX V3 position (pair, fee tier, price range and liquidity), ERC-721. Whoever holds it controls the position.</td><td class="num">Per position</td></tr>
           </tbody>
         </table></div>
       </section>
@@ -294,9 +390,11 @@ APY     = (1 + APR / 365)^365 − 1</pre>
         <div class="dc-table-wrap"><table class="dc-table">
           <thead><tr><th>Action</th><th>Fee</th><th>Goes to</th></tr></thead>
           <tbody>
-            <tr><td>Swap</td><td class="num"><b>0.25%</b></td><td>0.2083% liquidity providers · 0.0417% treasury</td></tr>
+            <tr><td>Swap (DEX V2)</td><td class="num"><b>0.25%</b></td><td>0.2083% liquidity providers · 0.0417% treasury</td></tr>
+            <tr><td>Swap (DEX V3)</td><td class="num"><b>0.05% · 0.3% · 1%</b></td><td>Fee tier of the pool. 100% to in-range liquidity providers (protocol share off)</td></tr>
             <tr><td>Wrap / unwrap</td><td class="num">0%</td><td>—</td></tr>
             <tr><td>Add / remove liquidity</td><td class="num">0%</td><td>—</td></tr>
+            <tr><td>Collect V3 fees</td><td class="num">0%</td><td>—</td></tr>
           </tbody>
         </table></div>
         <p>Gas is paid to the network, not to SoneVibe.</p>
@@ -325,6 +423,7 @@ APY     = (1 + APR / 365)^365 − 1</pre>
         <ul>
           <li><b>Fee split</b> is enforced in the pool: 5/6 of the swap fee stays with liquidity providers and 1/6 goes to the treasury.</li>
           <li><b>You sign every action</b> in your own wallet. SoneVibe never asks for a seed phrase.</li>
+          <li><b>SoneVibe DEX V3</b> uses unmodified Uniswap v3 contract code. Its factory owner can only enable new fee tiers, switch on a protocol share of at most 1/4 of a pool's fee, collect that share, and transfer ownership. It cannot move, freeze or withdraw liquidity providers' positions.</li>
         </ul>
         <h3>Audits</h3>
         <p>No third-party audit report has been published yet. Contracts are verified on the block explorers so anyone can read the code. Audit reports will be linked here when available.</p>
@@ -337,7 +436,7 @@ APY     = (1 + APR / 365)^365 − 1</pre>
         <ul>
           <li><b>Smart-contract risk.</b> Bugs can lead to loss of funds, even in forks of well-tested code.</li>
           <li><b>Admin risk.</b> The roles listed in <a href="#security">Security</a> can change parameters. Check who controls them.</li>
-          <li><b>Impermanent loss.</b> Liquidity providers can end up with less value than holding.</li>
+          <li><b>Impermanent loss.</b> Liquidity providers can end up with less value than holding. On <a href="#dex-v3">SoneVibe DEX V3</a> a narrow range amplifies it, and an out-of-range position earns no fees.</li>
           <li><b>Low-liquidity pools.</b> Small pools have high price impact and can be moved by a single trade.</li>
           <li><b>Stablecoin risk.</b> Stablecoins used in pools can lose their peg.</li>
           <li><b>Bridge and network risk.</b> Assets bridged between chains depend on the bridge's security; networks can halt or reorganize.</li>
