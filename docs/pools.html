@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <title>Liquidity Pools | SoneVibe</title>
-  <meta name="description" content="Add or remove liquidity in SoneVibe DEX pools and earn swap fees on your LP position.">
+  <meta name="description" content="Add or remove liquidity in SoneVibe V2 pools, or browse SoneVibe DEX V3 concentrated-liquidity pools, and earn swap fees.">
   <link rel="canonical" href="https://sonevibe.github.io/Lending/pools.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="SoneVibe">
@@ -124,7 +124,7 @@
       <header>
         <div>
           <h1 style="margin:0; font-size:1.8rem; background: linear-gradient(90deg, #fff, #00e0ff); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">Liquidity Pools</h1>
-          <p style="margin:4px 0 0 0; color:var(--text-muted);">Provide liquidity and earn 5/6 of the 0.25% fee on every swap</p>
+          <p id="plSubtitle" style="margin:4px 0 0 0; color:var(--text-muted);">Provide liquidity and earn 5/6 of the 0.25% fee on every swap</p>
         </div>
         
         <div class="nav-group">
@@ -144,7 +144,28 @@
         </div>
       </header>
 
-      <div class="glass-panel pool-card pl-card">
+      <div class="pl-version-wrap">
+        <div class="pl-version" id="plVersion" role="tablist" aria-label="Protocol version">
+          <button type="button" id="plV2" class="active" role="tab" aria-selected="true" aria-controls="plV2Panel">V2 <span>Classic · full range</span></button>
+          <button type="button" id="plV3" role="tab" aria-selected="false" aria-controls="v3View" tabindex="-1">V3 <span>Concentrated</span></button>
+        </div>
+        <details class="pl-choose">
+          <summary>Which should I choose?</summary>
+          <div class="pl-choose-grid">
+            <div>
+              <b>V2 · Classic</b>
+              <p>Your liquidity covers every price, so it always earns fees and needs no management. Every pool uses one 0.25% fee, and you receive LP tokens for your share.</p>
+            </div>
+            <div>
+              <b>V3 · Concentrated</b>
+              <p>You choose a price range and a fee tier (0.05%, 0.25%, 0.3% or 1%). Inside your range each dollar earns more fees; outside it the position earns nothing until the price returns. Each position is an NFT.</p>
+            </div>
+          </div>
+          <p class="pl-fine">New to providing liquidity? V2 is the simpler choice. Both carry impermanent-loss risk. <a href="docs.html">Read the docs</a></p>
+        </details>
+      </div>
+
+      <div class="glass-panel pool-card pl-card" id="plV2Panel" role="tabpanel" aria-labelledby="plV2">
 
         <div class="pool-tabs" role="tablist" aria-label="Liquidity action">
             <button type="button" id="tabAdd" class="pool-tab active" role="tab" aria-selected="true" onclick="setPoolMode('add')">Add liquidity</button>
@@ -271,6 +292,22 @@
 
       </div>
 
+      <section class="glass-panel pool-card pl-card v3p" id="v3View" role="tabpanel" aria-labelledby="plV3" hidden>
+        <div class="v3p-top">
+          <div>
+            <h2>SoneVibe DEX V3 pools</h2>
+            <p>Pick a pool to swap or to add a position. Positions are managed on SoneVibe DEX V3.</p>
+          </div>
+        </div>
+        <p id="v3pNote" class="v3p-note" role="status" aria-live="polite"></p>
+        <div id="v3pList" class="v3p-list"></div>
+        <div class="v3p-cta">
+          <a class="btn-primary pl-action" href="v3.html?tab=new">New V3 position</a>
+          <a class="btn-ghost v3p-btn" href="v3.html?tab=positions">My V3 positions</a>
+        </div>
+        <p class="pl-fine">Fee APR 24h is variable, not guaranteed. A position earns fees only while the price is inside its range.</p>
+      </section>
+
     </div> 
   </div>
 
@@ -338,6 +375,7 @@
   <script src="swap-config.js"></script>
   <script src="poolabi.js"></script> 
   <script src="pools.js"></script>
+  <script src="js/pools-v3.js"></script>
 
   <footer class="site-footer">
     <span class="sf-fine">© 2026 SoneVibe · DeFi carries risk. Nothing on this site is financial advice.</span>
