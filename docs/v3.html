@@ -559,6 +559,33 @@
     </div>
   </div>
 
+  <div id="incModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="incTitle">
+    <div class="modal-card v3-review-card">
+      <div class="modal-header">
+        <h2 class="modal-title" id="incTitle">Review add liquidity</h2>
+        <button type="button" class="btn-close" id="closeInc" aria-label="Close">×</button>
+      </div>
+      <p class="v3-note" id="incPool">—</p>
+      <div id="incLegs"></div>
+      <div class="swap-details">
+        <div class="detail-row"><span>Current price</span><span id="incPrice">—</span></div>
+        <div class="detail-row"><span>Range</span><span id="incRange">—</span></div>
+        <div class="detail-row"><span>Position after</span><span id="incAfter" class="v3-amt">—</span></div>
+        <div class="detail-row"><span title="The deposit reverts if the contract would take less than this. Nothing is deposited and only the network fee is spent.">Minimum deposited ⓘ</span><span id="incMin">—</span></div>
+        <div class="detail-row"><span>Network fee</span><span id="incGas">—</span></div>
+        <div class="detail-row"><span>Max slippage · Deadline</span><span id="incSlip">—</span></div>
+      </div>
+      <p class="v3-section-label">Wallet prompts</p>
+      <ol id="incSteps" class="v3-steps"></ol>
+      <p class="v3-note" id="incNow" role="status" hidden></p>
+      <p class="v3-note">If the price moves past the minimums before the deposit runs, the transaction reverts: nothing is deposited and only the network fee is spent. The contract never takes more than the amounts shown.</p>
+      <div id="incUpdated" class="v3-alert warn v3-updated" role="alert" hidden><span id="incUpdatedText">Price updated — review amounts</span><button type="button" class="btn-primary v3-accept-btn" id="incAccept">Accept</button></div>
+      <div id="incWarn" class="v3-alert bad" role="alert" hidden></div>
+      <button type="button" id="incConfirm" class="btn-primary-pro">Add liquidity</button>
+      <button type="button" id="incCancel" class="btn-ghost v3-cancel-btn">Cancel</button>
+    </div>
+  </div>
+
   <script defer src="https://cdn.jsdelivr.net/npm/ethers@6.10.0/dist/ethers.umd.min.js" integrity="sha384-tVisdJ1MRZqej8bqmBNU9m3Gd3FN6xhhCMSWW3eJWnpsaR2XvOQWMBY08U6BIKMw" crossorigin="anonymous"></script>
   <script defer src="config.js"></script>
   <script defer src="js/v3.js"></script>
