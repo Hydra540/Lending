@@ -207,7 +207,7 @@
   }
 
   // ---------- state ----------
-  const state = { nets: {}, results: {}, pending: new Set(), failed: new Set(), tokenList: {}, booted: false };
+  const state = { nets: {}, results: {}, pending: new Set(), failed: new Set(), tokenList: {}, v3Stats: null, booted: false };
 
   function saveCache() {
     try {
@@ -238,7 +238,9 @@
   async function scanV3(reader) {
     const tokens = [];
     Object.values(state.tokenList).forEach((t) => {
-      if (String(t.chainId) === V3.chainId && isAddr(t.address)) tokens.push({ address: t.address.toLowerCase(), decimals: Number(t.decimals) });
+      if (String(t.chainId) === V3.chainId && isAddr(t.address)) {
+        tokens.push({ address: t.address.toLowerCase(), decimals: Number(t.decimals), symbol: String(t.symbol).slice(0, 12), logo: t.logoURI || 'icons/token.svg' });
+      }
     });
     const reqs = [];
     tokens.forEach((a, i) => tokens.slice(i + 1).forEach((b) => V3.fees.forEach((fee) => {
@@ -281,14 +283,65 @@
     Object.entries(best).forEach(([k, b]) => { if (isFinite(b.price) && b.price > 0) usd[k] = b.price; });
 
     let tvl = 0;
+    const list = [];
     live.forEach((p) => {
       let p0 = usd[p.t0.address], p1 = usd[p.t1.address];
       if (p0 == null && p1 != null) p0 = p.spot * p1;
       if (p1 == null && p0 != null) p1 = p0 / p.spot;
       const v = p.a0 * p0 + p.a1 * p1;
-      if (isFinite(v) && v >= 0) tvl += v;
+      const priced = isFinite(v) && v >= 0;
+      if (priced) tvl += v;
+      if (p.liq === 0n && !(priced && v >= 0.01)) return;
+      // Quote the pool in its stablecoin when it has one, like the V2 rows: "1 WBNB = 600 USDT".
+      const quoteIs0 = V3.stables.includes(p.t0.address) && !V3.stables.includes(p.t1.address);
+      const [b, q] = quoteIs0 ? [p.t1, p.t0] : [p.t0, p.t1];
+      list.push({
+        address: p.address, fee: p.fee, tvl: priced ? v : null,
+        base: b.symbol, quote: q.symbol, icons: [b.logo, q.logo],
+        price: quoteIs0 ? 1 / p.spot : p.spot,
+      });
     });
-    return tvl;
+    list.sort((a, b) => (b.tvl || 0) - (a.tvl || 0));
+    return { tvl, pools: list };
+  }
+
+  // 24h volume, fees and APR come from data/v3-stats.json, built from BNB Chain logs by the
+  // v3-stats workflow. Same checks as the V3 page (v3.js): wrong schema, chain or factory = unusable,
+  // and figures older than 2 hours are hidden rather than shown as current.
+  const V3_STATS_MAX_AGE = 2 * 3600e3;
+  const V3_MIN_APR_TVL = 1000;
+  const finiteOrNull = (x) => x == null || (typeof x === 'number' && Number.isFinite(x));
+  async function loadV3Stats() {
+    try {
+      const res = await fetch('data/v3-stats.json', { cache: 'no-cache' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const j = await res.json();
+      const at = Number(j && j.updatedAt) * 1000;
+      const t = j && j.totals;
+      const ok = j && j.schemaVersion === 1 && j.chainId === 56 && String(j.factory || '').toLowerCase() === V3.factory.toLowerCase()
+        && Number.isFinite(at) && at > 0 && at <= Date.now() + 600e3
+        && t && ['tvlUsd', 'volume24hUsd', 'fees24hUsd', 'lpFees24hUsd', 'feeApr'].every((k) => finiteOrNull(t[k]))
+        && Array.isArray(j.pools) && j.pools.every((p) => p && isAddr(p.address) && finiteOrNull(p.tvlUsd) && finiteOrNull(p.feeApr)
+          && p.volume24h && finiteOrNull(p.volume24h.usd) && p.fees24h && finiteOrNull(p.fees24h.usd) && Number.isInteger(p.swaps24h));
+      state.v3Stats = ok
+        ? { status: 'ok', updatedAt: at, totals: t, pools: Object.fromEntries(j.pools.map((p) => [p.address.toLowerCase(), p])) }
+        : { status: 'invalid' };
+    } catch (e) {
+      state.v3Stats = { status: 'missing' };
+    }
+    render();
+  }
+  const v3StatsFresh = () => !!(state.v3Stats && state.v3Stats.status === 'ok' && Date.now() - state.v3Stats.updatedAt <= V3_STATS_MAX_AGE);
+  function v3AprText(e) {
+    if (!e || e.feeApr == null || e.tvlUsd == null || e.tvlUsd < V3_MIN_APR_TVL || !e.swaps24h) return '—';
+    return e.feeApr > 999 ? '>999%' : `${e.feeApr.toFixed(2)}%`;
+  }
+  const V3_APR_TITLE = `Variable, not guaranteed. Last 24h fees earned by liquidity providers × 365 ÷ pool liquidity. Shown as — when the pool holds less than $${V3_MIN_APR_TVL.toLocaleString('en-US')} or had no swaps in 24h.`;
+  function agoText(ts) {
+    const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+    if (s < 3600) return `${Math.max(1, Math.floor(s / 60))} min ago`;
+    if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+    return `${Math.floor(s / 86400)} d ago`;
   }
 
   // ---------- on-chain read of one DEX ----------
@@ -389,10 +442,11 @@
 
     const hasLogs = !!(meta.logs && meta.logs.length && pairs.length);
     const prev = state.results[id];
-    const v3Tvl = v3Task ? await v3Task : null;
+    const v3 = v3Task ? await v3Task : null;
+    const v3Tvl = v3 ? v3.tvl : null;
     const result = {
       chainId: id, latest, ts: Date.now(), pairs, pairCount: pairs.length,
-      tvl: pairs.reduce((a, p) => a + p.tvl, 0) + (v3Tvl || 0), v3Tvl,
+      tvl: pairs.reduce((a, p) => a + p.tvl, 0) + (v3Tvl || 0), v3Tvl, v3Pools: v3 ? v3.pools : null,
       vol24h: 0, txs: 0, activePools: 0, logsOk: false, logsPending: hasLogs, logsTried: hasLogs,
     };
     // While swap history is being read, keep the previous figures instead of dropping to zero.
@@ -505,6 +559,7 @@
     renderHeroPool(flag, busy);
     renderNetworkCards(ids);
     renderTopPools(res, busy);
+    renderV3(flag);
 
     const status = $('liveUpdated');
     if (status) {
@@ -625,6 +680,68 @@
     }).join('');
   }
 
+  // SoneVibe DEX V3 section. Liquidity is the live on-chain read above; 24h figures come from the stats
+  // file only while it is fresh. If the V3 read fails the section is hidden and the rest of Home is unchanged.
+  function renderV3(flag) {
+    const section = $('v3');
+    if (!section) return;
+    const pools = flag ? flag.v3Pools : undefined;
+    if (pools === null || (!flag && state.booted && !state.pending.has(FLAGSHIP))) { section.hidden = true; return; }
+    section.hidden = false;
+    const loading = pools === undefined;
+    const st = state.v3Stats;
+    const fresh = v3StatsFresh();
+    const t = fresh ? st.totals : null;
+    const priced = loading ? 0 : pools.filter((p) => p.tvl != null).length;
+    const count = loading ? 0 : pools.length;
+    setStat('v3Tvl', loading ? null : priced ? fmtUsd(flag.v3Tvl) : '—',
+      loading ? '' : `${count} pool${count === 1 ? '' : 's'} · read live${priced < count ? ` · ${priced} priced` : ''}`);
+    if (!st) {
+      ['v3Vol', 'v3Fees', 'v3Apr'].forEach((k) => setStat(k, null));
+    } else if (t) {
+      setStat('v3Vol', fmtUsd(t.volume24hUsd), `${fmtInt(t.swaps24h)} swap${t.swaps24h === 1 ? '' : 's'}`);
+      setStat('v3Fees', fmtUsd(t.fees24hUsd), `To liquidity providers ${fmtUsd(t.lpFees24hUsd)}`);
+      setStat('v3Apr', v3AprText(t), 'Variable, not guaranteed');
+    } else {
+      setStat('v3Vol', '—', 'Hidden, see note'); setStat('v3Fees', '—', 'Hidden, see note'); setStat('v3Apr', '—', 'Variable, not guaranteed');
+    }
+    if ($('v3Apr')) $('v3Apr').title = V3_APR_TITLE;
+    const note = $('v3Note');
+    if (note) {
+      note.textContent = !st ? '' : fresh
+        ? `24h figures updated ${agoText(st.updatedAt)} from BNB Chain swap logs. Liquidity is read live.`
+        : st.status === 'ok'
+          ? `24h volume, fees and APR are hidden: they were last updated ${agoText(st.updatedAt)} and are shown only while less than 2 hours old. Liquidity is read live from BNB Chain.`
+          : '24h volume, fees and APR are unavailable right now. Liquidity is read live from BNB Chain.';
+      note.classList.toggle('stale', !!st && !fresh);
+    }
+
+    const el = $('v3Pools');
+    if (!el || loading) return;
+    if (!pools.length) { el.innerHTML = '<div class="lp-empty">No SoneVibe DEX V3 pools with liquidity yet.</div>'; return; }
+    const cell = (label, v, cls) => `<div class="lp-cell ${cls || ''}" data-label="${label}">${v}</div>`;
+    const feeLabel = (f) => `${(f / 10000).toLocaleString('en-US', { maximumFractionDigits: 2 })}%`;
+    el.innerHTML = `
+      <div class="lp-pool lp-v3-row lp-pool-head" aria-hidden="true">
+        <div>Pool</div><div>Price</div><div>Liquidity</div><div>Volume 24h</div><div>Fee APR 24h</div><div></div>
+      </div>` + pools.slice(0, 6).map((p) => {
+      const e = fresh ? st.pools[p.address.toLowerCase()] : null;
+      const q = `in=${encodeURIComponent(p.base)}&out=${encodeURIComponent(p.quote)}&fee=${p.fee}`;
+      return `
+      <div class="lp-pool lp-v3-row">
+        <div class="lp-pool-pair"><span class="lp-icons">${pairIcons(p)}</span><div><b>${esc(p.base)} / ${esc(p.quote)}</b><span class="lp-net">${feeLabel(p.fee)} fee tier</span></div></div>
+        ${cell('Price', `${fmtNum(p.price)} <small>${esc(p.quote)}</small>`)}
+        ${cell('Liquidity', p.tvl == null ? '—' : fmtUsd(p.tvl))}
+        ${cell('Volume 24h', e ? fmtUsd(e.volume24h.usd) : '—')}
+        ${cell('Fee APR 24h', `<span title="${esc(V3_APR_TITLE)}">${v3AprText(e)}</span>`, 'accent')}
+        <div class="lp-v3-go">
+          <a class="lp-btn ghost sm" href="v3.html?${q}" aria-label="Swap ${esc(p.base)} and ${esc(p.quote)} on SoneVibe DEX V3">Swap</a>
+          <a class="lp-btn primary sm" href="v3.html?tab=new&${q}" aria-label="Add liquidity to ${esc(p.base)} / ${esc(p.quote)} on SoneVibe DEX V3">Add</a>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
   function renderContracts() {
     const tabs = $('contractTabs');
     const list = $('contracts');
@@ -670,6 +787,7 @@
     const nets = Object.values(state.nets);
     nets.forEach((n) => state.pending.add(n.chainId));
     render();
+    if (state.nets[V3.chainId]) loadV3Stats();
     await Promise.all(nets.map(async (net) => {
       try {
         await scanChain(net);

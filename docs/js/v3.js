@@ -5223,17 +5223,30 @@
     const missing = [];
     if (inText && !tokenIn) missing.push(inText);
     if (outText && !tokenOut) missing.push(outText);
-    if (tokenIn) state.tokenIn = tokenIn;
-    if (tokenOut) state.tokenOut = tokenOut;
-    if (state.tokenIn && state.tokenOut && sameToken(state.tokenIn, state.tokenOut)) state.tokenOut = null;
+    const tab = URL_TO_TAB[String(params.get("tab") || "").toLowerCase()];
     const fee = Number(params.get("fee"));
-    if (fee && state.fees.some((t) => t.fee === fee)) {
-      state.feeAuto = false;
-      state.fee = fee;
+    const feeOk = fee && state.fees.some((t) => t.fee === fee);
+    if (tab === "mint") {
+      // ?tab=new&in=A&out=B&fee=500 preselects the pair and fee tier of the New position form.
+      if (tokenIn) state.mintA = tokenIn;
+      if (tokenOut) state.mintB = tokenOut;
+      if (state.mintA && state.mintB && sameToken(state.mintA, state.mintB)) state.mintB = null;
+      if (feeOk) {
+        state.mintFeePref = fee;
+        state.mintFee = fee;
+      }
+      state.mintPairKey = null;
+    } else {
+      if (tokenIn) state.tokenIn = tokenIn;
+      if (tokenOut) state.tokenOut = tokenOut;
+      if (state.tokenIn && state.tokenOut && sameToken(state.tokenIn, state.tokenOut)) state.tokenOut = null;
+      if (feeOk) {
+        state.feeAuto = false;
+        state.fee = fee;
+      }
     }
     renderTokenButtons();
     renderFees();
-    const tab = URL_TO_TAB[String(params.get("tab") || "").toLowerCase()];
     if (tab && tab !== "swap") showTab(tab);
     if (missing.length) {
       setStatus("swapStatus", "A token in the link is not on the token list. Paste its address in the token selector to review and import it.");
