@@ -1204,7 +1204,7 @@
         span.textContent = "Price math failed a local check. Actions stay off.";
       } else if (state.verifyingContracts) {
         strong.textContent = "Verifying contracts on BNB Chain… ";
-        span.textContent = "Checking the SoneVibe V3 contracts before enabling actions.";
+        span.textContent = "Checking the SoneVibe DEX V3 contracts before enabling actions.";
       } else if (state.verifyError) {
         strong.textContent = "Contracts not ready. ";
         span.textContent = state.verifyError;
@@ -1247,8 +1247,8 @@
       $(id).textContent = contractsReady() ? name + " · " + shortAddr(address) : "—";
       $(id).title = contractsReady() ? address : "";
     };
-    named("spenderDisplay", "SoneVibe V3 Router", V3_CONFIG.SwapRouter);
-    named("mintSpender", "SoneVibe V3 Positions", V3_CONFIG.NonfungiblePositionManager);
+    named("spenderDisplay", "SoneVibe DEX V3 Router", V3_CONFIG.SwapRouter);
+    named("mintSpender", "SoneVibe DEX V3 Positions", V3_CONFIG.NonfungiblePositionManager);
   }
 
   async function loadTokenList() {
@@ -1643,7 +1643,7 @@
     if (!state.fees.some((tier) => tier.fee === state.mintFee)) state.mintFee = preferred ? preferred.fee : null;
     renderFees();
     $("feeHint").textContent = state.fees.length
-      ? "Only fee tiers enabled on the SoneVibe V3 factory are shown. Auto checks every tier and picks the best quote."
+      ? "Only fee tiers enabled on the SoneVibe DEX V3 factory are shown. Auto checks every tier and picks the best quote."
       : "The factory did not report an enabled fee tier.";
     $("statTiers").textContent = state.fees.length ? state.fees.map((tier) => tier.label).join(" · ") : "None";
   }
@@ -1882,7 +1882,7 @@
   function noRouteError(fee) {
     const error = new Error(fee != null
       ? "No liquidity in the " + feeLabel(fee) + " pool for this pair yet."
-      : "No SoneVibe V3 route with liquidity for this pair yet.");
+      : "No SoneVibe DEX V3 route with liquidity for this pair yet.");
     error.code = "NO_POOL";
     return error;
   }
@@ -2079,7 +2079,7 @@
 
   // ---------------------------------------------------------------------------
   // USD prices: read from the chain only. Stablecoins (by known address) ≈ $1,
-  // WBNB from the SoneVibe V3 USDT/WBNB pool (PancakeSwap V2 reserves as fallback),
+  // WBNB from the SoneVibe DEX V3 USDT/WBNB pool (PancakeSwap V2 reserves as fallback),
   // other tokens through the most liquid enabled V3 pool against WBNB or USDT.
   // ---------------------------------------------------------------------------
   const priceCache = new Map();
@@ -2406,7 +2406,7 @@
     const live = liveTvl();
     if (live) {
       setMetric("heroTvl", live.priced ? statsUsd(live.usd) : "—", "Live on-chain · " + live.priced + " of " + live.total + " pools priced",
-        "Sum of the priced SoneVibe V3 pools found on-chain for the listed tokens.");
+        "Sum of the priced SoneVibe DEX V3 pools found on-chain for the listed tokens.");
     } else if (contractsReady() && state.rpc && state.fees.length) {
       if (!state.heroScan) {
         state.heroScan = true;
@@ -2854,7 +2854,7 @@
     const note = $("revApproveNote");
     note.hidden = !needsApproval;
     note.textContent = needsApproval
-      ? "Step 1: approve exactly " + trimUnits(tradeSpend(trade), tIn.decimals) + " " + tIn.symbol + " for the SoneVibe V3 router (not unlimited). Step 2: swap."
+      ? "Step 1: approve exactly " + trimUnits(tradeSpend(trade), tIn.decimals) + " " + tIn.symbol + " for the SoneVibe DEX V3 router (not unlimited). Step 2: swap."
       : "";
     return danger;
   }
@@ -3957,7 +3957,7 @@
     }
     const owner = state.watch || state.user;
     if (!owner) {
-      emptyPositions("Your positions will appear here", "Connect a wallet to see your SoneVibe V3 liquidity, or paste any address above for a read-only view.",
+      emptyPositions("Your positions will appear here", "Connect a wallet to see your SoneVibe DEX V3 liquidity, or paste any address above for a read-only view.",
         { label: "Connect wallet", run: openWallet });
       return;
     }
@@ -3975,7 +3975,7 @@
         const watching = state.watch && !sameAddress(state.watch, state.user);
         emptyPositions(
           watching ? "No positions for this address" : "No liquidity positions yet",
-          watching ? "This address holds no SoneVibe V3 position NFTs." : "Add liquidity to a SoneVibe V3 pool to earn a share of trading fees (variable, not guaranteed).",
+          watching ? "This address holds no SoneVibe DEX V3 position NFTs." : "Add liquidity to a SoneVibe DEX V3 pool to earn a share of trading fees (variable, not guaranteed).",
           { label: "+ New position", run: () => showTab("mint") }
         );
         return;
@@ -5331,7 +5331,7 @@
       if (!rows.length) {
         const empty = document.createElement("div");
         empty.className = "v3-empty";
-        empty.innerHTML = "<p>No SoneVibe V3 pools for the listed tokens yet.</p>";
+        empty.innerHTML = "<p>No SoneVibe DEX V3 pools for the listed tokens yet.</p>";
         const add = document.createElement("button");
         add.type = "button";
         add.className = "btn-primary";
@@ -5619,7 +5619,7 @@
     }
   }
 
-  // Live BNB price: slot0 of the SoneVibe V3 USDT/WBNB pool, or PancakeSwap V2 reserves if that pool is empty.
+  // Live BNB price: slot0 of the SoneVibe DEX V3 USDT/WBNB pool, or PancakeSwap V2 reserves if that pool is empty.
   async function loadOverview() {
     const value = $("statPrice");
     const sub = $("statPriceSub");
@@ -5655,7 +5655,7 @@
       value.textContent = state.wbnbUsd ? fmtUsd(state.wbnbUsd) : displayPrice(pool.sqrtPrice, pair.meta0.decimals, pair.meta1.decimals, invert);
       value.title = "On-chain price";
       sub.textContent = "";
-      sub.appendChild(document.createTextNode(priceUnit({ symbol: displaySymbol(pair.meta0) }, { symbol: displaySymbol(pair.meta1) }, invert) + " · SoneVibe V3 " + feeLabel(REFERENCE_PAIR.fee) + " pool · "));
+      sub.appendChild(document.createTextNode(priceUnit({ symbol: displaySymbol(pair.meta0) }, { symbol: displaySymbol(pair.meta1) }, invert) + " · SoneVibe DEX V3 " + feeLabel(REFERENCE_PAIR.fee) + " pool · "));
       addLink(V3_CONFIG.explorer + "/address/" + pool.address, "BscScan ↗");
       return;
     }
@@ -5667,7 +5667,7 @@
     if (state.wbnbUsd) {
       value.textContent = fmtUsd(state.wbnbUsd);
       value.title = "On-chain price";
-      sub.textContent = "USDT per 1 WBNB · PancakeSwap V2 reserves (SoneVibe V3 reference pool is empty)";
+      sub.textContent = "USDT per 1 WBNB · PancakeSwap V2 reserves (SoneVibe DEX V3 reference pool is empty)";
     } else {
       value.textContent = "—";
       sub.textContent = "Could not read an on-chain BNB price";
