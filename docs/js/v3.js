@@ -1010,6 +1010,7 @@
     syncButtons();
     refreshBalances().catch(() => {});
     scheduleQuote();
+    if (state.tab === "positions" && !state.busy) loadPositions();
   }
 
   function onAccountsChanged(accounts) {
@@ -2958,7 +2959,27 @@
     }
   }
 
-  async function ensureAllowance(token, amount, spender, statusId) {
+  // True when approve(spender, amount) would fail from the current allowance, so it must be
+  // set to 0 first (USDT-style tokens). Most tokens accept a direct change: one prompt, not two.
+  async function approveNeedsReset(token, spender, amount) {
+    try {
+      const iface = new ethers.Interface(ERC20_ABI);
+      const out = await withTimeout(
+        state.rpc.call({ from: state.user, to: token.address, data: iface.encodeFunctionData("approve", [spender, amount]) }),
+        RPC_TIMEOUT_MS,
+        "Approval check timed out."
+      );
+      if (!out || out === "0x") return false;
+      return !iface.decodeFunctionResult("approve", out)[0];
+    } catch (error) {
+      return true;
+    }
+  }
+
+  // opts.preconfirmed: the caller already showed the exact amount and spender (skip the modal).
+  // opts.onPending: called once the approval is broadcast.
+  async function ensureAllowance(token, amount, spender, statusId, opts) {
+    const options = opts || {};
     const status = statusId || "swapStatus";
     if (!token || token.native || amount === 0n) return true;
     if (!token.address || !allowedSpender(spender)) throw new Error("Unexpected spender.");
@@ -2966,29 +2987,32 @@
     const reader = new ethers.Contract(token.address, ERC20_ABI, state.rpc);
     const current = await withTimeout(reader.allowance(state.user, spender), RPC_TIMEOUT_MS, "Allowance check timed out.");
     if (current >= amount) return true;
-    const needsReset = current > 0n;
-    const accepted = await askApproval(
-      token.symbol,
-      trimUnits(amount, token.decimals) + " " + token.symbol,
-      ethers.getAddress(spender),
-      needsReset
-        ? "This token already has a smaller allowance. It will be set to 0, then to this exact amount."
-        : "The wallet will ask you to approve this exact amount. It is not an unlimited approval."
-    );
-    if (!accepted) return false;
+    const needsReset = current > 0n && await approveNeedsReset(token, spender, amount);
+    if (!options.preconfirmed) {
+      const accepted = await askApproval(
+        token.symbol,
+        trimUnits(amount, token.decimals) + " " + token.symbol,
+        ethers.getAddress(spender),
+        needsReset
+          ? "This token only accepts a new allowance from 0. It will be set to 0, then to this exact amount (two wallet prompts)."
+          : "The wallet will ask you to approve this exact amount. It is not an unlimited approval."
+      );
+      if (!accepted) return false;
+    }
     await ensureChain();
     const erc20 = new ethers.Contract(token.address, ERC20_ABI, state.signer);
     if (needsReset) {
-      setStatus(status, "Approving (reset to 0) — waiting for signature…");
+      setStatus(status, "Approving " + token.symbol + " (reset to 0) — waiting for signature…");
       const resetTx = await erc20.approve(spender, 0);
-      setStatus(status, "Approving (reset to 0) — pending…", resetTx.hash);
+      setStatus(status, "Approving " + token.symbol + " (reset to 0) — pending…", resetTx.hash);
       await withTimeout(resetTx.wait(), TX_WAIT_TIMEOUT_MS, "Approval reset confirmation timed out. Check BscScan.");
     }
-    setStatus(status, "Approving — waiting for signature…");
+    setStatus(status, "Approving " + token.symbol + " — waiting for signature…");
     const tx = await erc20.approve(spender, amount);
-    setStatus(status, "Approving — pending…", tx.hash);
+    if (options.onPending) options.onPending(tx.hash);
+    setStatus(status, "Approving " + token.symbol + " — pending…", tx.hash);
     await withTimeout(tx.wait(), TX_WAIT_TIMEOUT_MS, "Approval confirmation timed out. Check BscScan.");
-    setStatus(status, "Approval confirmed.", tx.hash);
+    setStatus(status, token.symbol + " approval confirmed.", tx.hash);
     return true;
   }
 
@@ -4172,17 +4196,27 @@
         ? '<label class="v3-check v3-receive-bnb" title="Unwraps WBNB in the same transaction when you collect fees or remove liquidity.">'
           + '<input type="checkbox" data-field="asBnb" checked> Receive as BNB (instead of WBNB)</label>'
         : "")
-      + '<div class="v3-subform" data-form="add">'
-      + "<label>Amount " + esc(m0.symbol) + '</label><input data-field="add0" inputmode="decimal" autocomplete="off" placeholder="0">'
-      + '<span class="v3-usd v3-sub-usd" data-usd="add0"></span>'
-      + "<label>Amount " + esc(m1.symbol) + '</label><input data-field="add1" inputmode="decimal" autocomplete="off" placeholder="0">'
-      + '<span class="v3-usd v3-sub-usd" data-usd="add1"></span>'
-      + '<p class="v3-note" data-add-note></p>'
+      + '<div class="v3-subform v3-inc" data-form="add">'
       + (hasWeth
-        ? '<label class="v3-check"><input type="checkbox" data-field="useBnb" checked> Pay '
-          + esc(isWethAddress(m0.address) ? m0.symbol : m1.symbol) + " as BNB. Unused BNB is refunded.</label>"
+        ? '<div class="v3-seg v3-inc-pay" role="group" aria-label="Pay with">'
+          + '<button type="button" data-pay="bnb" aria-pressed="true">Use BNB</button>'
+          + '<button type="button" data-pay="wbnb" aria-pressed="false">Use WBNB</button></div>'
         : "")
-      + '<button type="button" class="btn-primary-pro" data-act="confirm-add" data-sign>Add</button>'
+      + [m0, m1].map((meta, i) => '<div class="token-input-box-pro v3-inc-box" data-box="' + i + '">'
+        + '<div class="token-flex-main">'
+        + '<input type="text" data-field="add' + i + '" class="swap-input-pro" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="0" aria-label="Amount of ' + esc(displaySymbol(meta)) + ' to add">'
+        + '<span class="v3-dep-token"><img alt="" src="' + esc(meta.logoURI || "icons/token.svg") + '" width="24" height="24"> <span data-sym="' + i + '">' + esc(meta.symbol) + "</span></span></div>"
+        + '<div class="v3-box-foot"><span class="v3-usd" data-usd="add' + i + '" title="Approximate value from an on-chain price"></span>'
+        + '<span class="v3-bal"><span class="balance-label">Balance: <span data-bal="' + i + '">—</span></span>'
+        + [25, 50, 75, 100].map((p) => '<button type="button" class="sp-chip" data-fill="' + i + '" data-fill-pct="' + p + '">' + (p === 100 ? "MAX" : p + "%") + "</button>").join("")
+        + "</span></div></div>").join("")
+      + '<p class="v3-note" data-add-note role="status"></p>'
+      + '<div class="swap-details v3-inc-details">'
+      + '<div class="detail-row"><span>Current price</span><span data-inc="price">—</span></div>'
+      + '<div class="detail-row"><span>Deposit value</span><span data-inc="value">—</span></div>'
+      + '<div class="detail-row"><span>Position after</span><span data-inc="after" class="v3-amt">—</span></div>'
+      + "</div>"
+      + '<button type="button" class="btn-primary-pro" data-act="confirm-add" data-sign>Enter an amount</button>'
       + "</div>"
       + '<div class="v3-subform" data-form="remove">'
       + "<label>Percent to remove</label>"
@@ -4249,54 +4283,593 @@
     burnBox.onchange = updatePreview;
     if (bnbBox) bnbBox.onchange = updatePreview;
     updatePreview();
-    bindIncreaseForm(position, card);
+    bindIncreaseForm(position, card, invert);
     return card;
   }
 
-  // Linked deposit amounts for "Add liquidity" on an existing position.
-  function bindIncreaseForm(position, card) {
-    const in0 = card.querySelector("[data-field=add0]");
-    const in1 = card.querySelector("[data-field=add1]");
-    const note = card.querySelector("[data-add-note]");
-    if (!in0 || !in1) return;
-    const m0 = position.meta0;
-    const m1 = position.meta1;
+  // ---------------------------------------------------------------------------
+  // Add liquidity to an existing position.
+  // The typed side is kept; the other side is the exact amount the position manager
+  // pulls at the latest pool price. Minimums are what the contract would pull at the
+  // edges of the slippage band (liquidity based, like the Uniswap interface).
+  // ---------------------------------------------------------------------------
+  const INC_PRICE_MOVE_PPM = 1000n;
+
+  function incPulled(sqrt, sqrtA, sqrtB, desired0, desired1) {
+    const liquidity = liquidityForAmounts(sqrt, sqrtA, sqrtB, desired0, desired1);
+    if (liquidity === 0n) return { liquidity, a0: 0n, a1: 0n };
+    if (sqrt <= sqrtA) return { liquidity, a0: amount0ForLiquidityUp(sqrtA, sqrtB, liquidity), a1: 0n };
+    if (sqrt >= sqrtB) return { liquidity, a0: 0n, a1: amount1ForLiquidityUp(sqrtA, sqrtB, liquidity) };
+    return { liquidity, a0: amount0ForLiquidityUp(sqrt, sqrtB, liquidity), a1: amount1ForLiquidityUp(sqrtA, sqrt, liquidity) };
+  }
+
+  function incShiftSqrt(sqrt, bps, up) {
+    const factor = up ? 10000n + bps : 10000n - bps;
+    let next = isqrt(sqrt * sqrt * factor / 10000n);
+    if (next <= MIN_SQRT_RATIO) next = MIN_SQRT_RATIO + 1n;
+    if (next >= MAX_SQRT_RATIO) next = MAX_SQRT_RATIO - 1n;
+    return next;
+  }
+
+  function incMovePpm(fromSqrt, toSqrt) {
+    const a = fromSqrt * fromSqrt;
+    const b = toSqrt * toSqrt;
+    if (a === 0n) return 10n ** 6n;
+    return (a > b ? a - b : b - a) * 1000000n / a;
+  }
+
+  // Side metadata as paid: the WBNB side becomes native BNB when "Use BNB" is on.
+  function incPayMeta(meta, payBnb) {
+    return payBnb && isWethAddress(meta.address) ? NATIVE : meta;
+  }
+
+  // Desired amounts from the typed side at `sqrt`. Returns null when the typed text is invalid.
+  function incDesired(position, sqrt, from, typed0, typed1) {
     const sqrtA = getSqrtRatioAtTick(position.tickLower);
     const sqrtB = getSqrtRatioAtTick(position.tickUpper);
-    const sqrt = position.sqrtPrice;
-    const need0 = !!sqrt && sqrt < sqrtB;
-    const need1 = !!sqrt && sqrt > sqrtA;
-    if (sqrt && (!need0 || !need1)) {
-      const only = need0 ? m0 : m1;
-      (need0 ? in1 : in0).disabled = true;
-      (need0 ? in1 : in0).value = "";
-      (need0 ? in1 : in0).placeholder = "Not needed";
-      note.textContent = "Out of range: only " + displaySymbol(only) + " can be added right now. It earns no fees until the price moves into the range.";
-    } else {
-      note.textContent = "Amounts are linked to the current pool price and this position's range.";
-    }
-    const paint = () => {
-      setUsd(card.querySelector('[data-usd="add0"]'), m0, parseAmount(in0.value, m0.decimals));
-      setUsd(card.querySelector('[data-usd="add1"]'), m1, parseAmount(in1.value, m1.decimals));
-    };
-    const link = (from) => {
-      if (sqrt && need0 && need1) {
-        const src = from === 0 ? in0 : in1;
-        const dst = from === 0 ? in1 : in0;
-        const amount = parseAmount(src.value, from === 0 ? m0.decimals : m1.decimals);
-        if (amount === 0n || String(src.value).trim() === "") dst.value = "";
-        else if (amount != null) {
-          let other = from === 0
-            ? amount1ForLiquidityUp(sqrtA, sqrt, getLiquidityForAmount0(sqrt, sqrtB, amount))
-            : amount0ForLiquidityUp(sqrt, sqrtB, getLiquidityForAmount1(sqrtA, sqrt, amount));
-          other = ceilSig(other, 6);
-          dst.value = other === 0n ? "0" : trimUnits(other, from === 0 ? m1.decimals : m0.decimals);
-        }
+    const need0 = sqrt < sqrtB;
+    const need1 = sqrt > sqrtA;
+    let d0 = need0 ? typed0 : 0n;
+    let d1 = need1 ? typed1 : 0n;
+    if (need0 && need1) {
+      if (from === 0) {
+        if (d0 == null) return null;
+        d1 = d0 === 0n ? 0n : amount1ForLiquidityUp(sqrtA, sqrt, getLiquidityForAmount0(sqrt, sqrtB, d0));
+      } else {
+        if (d1 == null) return null;
+        d0 = d1 === 0n ? 0n : amount0ForLiquidityUp(sqrt, sqrtB, getLiquidityForAmount1(sqrtA, sqrt, d1));
       }
+    } else if ((need0 && d0 == null) || (need1 && d1 == null)) {
+      return null;
+    }
+    return { d0, d1, need0, need1, sqrtA, sqrtB };
+  }
+
+  // Everything the add needs, computed at `sqrt`: amounts, minimums, approvals, balance checks.
+  async function planIncrease(position, input, sqrt) {
+    const desired = incDesired(position, sqrt, input.from, input.typed0, input.typed1);
+    if (!desired) return { error: "Invalid amount" };
+    const { d0, d1, need0, need1, sqrtA, sqrtB } = desired;
+    const bps = readSlippageBps();
+    const pulled = incPulled(sqrt, sqrtA, sqrtB, d0, d1);
+    const atUp = incPulled(incShiftSqrt(sqrt, bps, true), sqrtA, sqrtB, d0, d1);
+    const atDown = incPulled(incShiftSqrt(sqrt, bps, false), sqrtA, sqrtB, d0, d1);
+    let min0 = need0 ? atUp.a0 : 0n;
+    let min1 = need1 ? atDown.a1 : 0n;
+    // Never send a zero minimum for a side the contract has to take.
+    if (need0 && pulled.a0 > 0n && min0 === 0n) min0 = applySlippage(pulled.a0, bps) || 1n;
+    if (need1 && pulled.a1 > 0n && min1 === 0n) min1 = applySlippage(pulled.a1, bps) || 1n;
+    const metas = [position.meta0, position.meta1];
+    const pay = metas.map((meta) => incPayMeta(meta, input.payBnb));
+    const amounts = [d0, d1];
+    const nativeValue = pay.reduce((sum, meta, i) => sum + (meta.native ? amounts[i] : 0n), 0n);
+    const spender = V3_CONFIG.NonfungiblePositionManager;
+    const [bal0, bal1, alw0, alw1] = await Promise.all([
+      balanceOf(pay[0]),
+      balanceOf(pay[1]),
+      pay[0].native || d0 === 0n ? null : incAllowance(pay[0], spender),
+      pay[1].native || d1 === 0n ? null : incAllowance(pay[1], spender)
+    ]);
+    const balances = [bal0, bal1];
+    const allowances = [alw0, alw1];
+    const approvals = [];
+    let short = null;
+    [0, 1].forEach((i) => {
+      if (amounts[i] === 0n) return;
+      if (balances[i] != null && amounts[i] > balances[i] && !short) short = pay[i];
+      if (!pay[i].native && (allowances[i] == null || allowances[i] < amounts[i])) {
+        approvals.push({ meta: pay[i], amount: amounts[i] });
+      }
+    });
+    const after = amountsForLiquidity(sqrt, sqrtA, sqrtB, position.liquidity + pulled.liquidity);
+    return {
+      sqrt, inRange: need0 && need1, need0, need1,
+      from: input.from, payBnb: input.payBnb,
+      d0, d1, min0, min1, used0: pulled.a0, used1: pulled.a1,
+      liquidity: pulled.liquidity, nativeValue, pay, balances, approvals, short, after, bps
+    };
+  }
+
+  async function incAllowance(meta, spender) {
+    try {
+      const reader = new ethers.Contract(meta.address, ERC20_ABI, state.rpc);
+      return await withTimeout(reader.allowance(state.user, spender), RPC_TIMEOUT_MS, "Allowance check timed out.");
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function incPriceText(position, sqrt, invert) {
+    if (!sqrt) return { cur: "—", view: null, unit: "" };
+    const spacing = state.spacing[position.fee] || 1;
+    const view = rangeView({ meta0: position.meta0, meta1: position.meta1 },
+      { lower: position.tickLower, upper: position.tickUpper }, spacing, invert, sqrt);
+    const unit = priceUnit({ symbol: displaySymbol(position.meta0) }, { symbol: displaySymbol(position.meta1) }, invert);
+    return { cur: view.cur != null ? fmtFloat(view.cur) + " " + unit : "—", view, unit };
+  }
+
+  function incAmountsText(position, a0, a1, pay) {
+    const p = pay || [position.meta0, position.meta1];
+    return fmtAmount(a0, p[0].decimals, 6) + " " + displaySymbol(p[0]) + " + " + fmtAmount(a1, p[1].decimals, 6) + " " + displaySymbol(p[1]);
+  }
+
+  // Wires the "Add liquidity" subform of a position card.
+  function bindIncreaseForm(position, card, invert) {
+    const form = card.querySelector('[data-form="add"]');
+    const inputs = [card.querySelector("[data-field=add0]"), card.querySelector("[data-field=add1]")];
+    if (!form || !inputs[0] || !inputs[1]) return;
+    const note = card.querySelector("[data-add-note]");
+    const button = card.querySelector('[data-act="confirm-add"]');
+    const metas = [position.meta0, position.meta1];
+    const ctl = {
+      position, invert, sqrt: position.sqrtPrice, balances: [null, null], from: 0,
+      payBnb: !!form.querySelector("[data-pay]"), timer: 0, seq: 0, plan: null
+    };
+    card.incCtl = ctl;
+    const pay = () => metas.map((meta) => incPayMeta(meta, ctl.payBnb));
+    const typed = (i) => parseAmount(inputs[i].value, metas[i].decimals);
+    const maxFor = (i) => {
+      const bal = ctl.balances[i];
+      if (bal == null) return null;
+      if (pay()[i].native) return bal > GAS_RESERVE_WEI ? bal - GAS_RESERVE_WEI : 0n;
+      return bal;
+    };
+    const relink = () => {
+      if (!ctl.sqrt) return;
+      const desired = incDesired(position, ctl.sqrt, ctl.from, typed(0), typed(1));
+      [0, 1].forEach((i) => {
+        const needed = i === 0 ? ctl.sqrt < getSqrtRatioAtTick(position.tickUpper) : ctl.sqrt > getSqrtRatioAtTick(position.tickLower);
+        inputs[i].disabled = !needed;
+        inputs[i].placeholder = needed ? "0" : "Not needed";
+        if (!needed) inputs[i].value = "";
+        card.querySelectorAll('[data-fill="' + i + '"]').forEach((chip) => { chip.disabled = !needed; });
+      });
+      if (!desired || !desired.need0 || !desired.need1) return;
+      const other = ctl.from === 0 ? 1 : 0;
+      if (String(inputs[ctl.from].value).trim() === "") inputs[other].value = "";
+      else {
+        const amount = other === 0 ? desired.d0 : desired.d1;
+        inputs[other].value = trimUnits(amount, metas[other].decimals);
+      }
+    };
+    const paint = () => {
+      const p = pay();
+      [0, 1].forEach((i) => {
+        card.querySelector('[data-sym="' + i + '"]').textContent = p[i].symbol;
+        const img = card.querySelector('[data-box="' + i + '"] img');
+        if (img) img.src = p[i].logoURI || "icons/token.svg";
+        const balEl = card.querySelector('[data-bal="' + i + '"]');
+        const bal = ctl.balances[i];
+        balEl.textContent = bal == null ? "—" : fmtAmount(bal, p[i].decimals, 6);
+        balEl.title = bal == null ? "" : trimUnits(bal, p[i].decimals) + " " + p[i].symbol;
+        setUsd(card.querySelector('[data-usd="add' + i + '"]'), metas[i], typed(i));
+      });
+      form.querySelectorAll("[data-pay]").forEach((b) => b.setAttribute("aria-pressed", String((b.getAttribute("data-pay") === "bnb") === ctl.payBnb)));
+      const sqrtA = getSqrtRatioAtTick(position.tickLower);
+      const sqrtB = getSqrtRatioAtTick(position.tickUpper);
+      const price = incPriceText(position, ctl.sqrt, ctl.invert);
+      card.querySelector('[data-inc="price"]').textContent = price.cur || "—";
+      if (ctl.sqrt && ctl.sqrt >= sqrtB) {
+        note.textContent = "Out of range: only " + displaySymbol(metas[1]) + " can be added right now. It earns no fees until the price moves back into the range.";
+      } else if (ctl.sqrt && ctl.sqrt <= sqrtA) {
+        note.textContent = "Out of range: only " + displaySymbol(metas[0]) + " can be added right now. It earns no fees until the price moves back into the range.";
+      } else {
+        note.textContent = ctl.sqrt ? "Amounts are linked to the live pool price and this position's range." : "Reading the pool price…";
+      }
+      const check = incButtonState(ctl, typed(0), typed(1));
+      const own = sameAddress(state.positionsOwner, state.user);
+      const signOk = canSign() && own && !state.busy;
+      button.textContent = signOk ? check.label : (own ? "Connect a wallet on BNB Chain" : "Read-only view");
+      button.disabled = !signOk || !check.ok;
+      const desired = ctl.sqrt ? incDesired(position, ctl.sqrt, ctl.from, typed(0), typed(1)) : null;
+      if (desired && (desired.d0 > 0n || desired.d1 > 0n)) {
+        const used = incPulled(ctl.sqrt, sqrtA, sqrtB, desired.d0, desired.d1);
+        const after = amountsForLiquidity(ctl.sqrt, sqrtA, sqrtB, position.liquidity + used.liquidity);
+        const usd = pairUsd(metas[0], desired.d0, metas[1], desired.d1);
+        card.querySelector('[data-inc="value"]').textContent = usd == null ? "—" : approxUsd(usd);
+        card.querySelector('[data-inc="after"]').innerHTML = amountsHtml(position, after[0], after[1]);
+      } else {
+        card.querySelector('[data-inc="value"]').textContent = "—";
+        card.querySelector('[data-inc="after"]').textContent = "—";
+      }
+    };
+    ctl.paint = paint;
+    const refresh = async () => {
+      const seq = ++ctl.seq;
+      const [pool, b0, b1] = await Promise.all([
+        poolAt(metas[0].address, metas[1].address, position.fee).catch(() => null),
+        balanceOf(pay()[0]),
+        balanceOf(pay()[1])
+      ]);
+      if (seq !== ctl.seq || !card.isConnected) return;
+      if (pool && pool.sqrtPrice) ctl.sqrt = pool.sqrtPrice;
+      ctl.balances = [b0, b1];
+      relink();
       paint();
     };
-    in0.addEventListener("input", () => link(0));
-    in1.addEventListener("input", () => link(1));
+    ctl.refresh = refresh;
+    ctl.open = () => {
+      refresh();
+      clearInterval(ctl.timer);
+      ctl.timer = setInterval(() => {
+        if (!card.isConnected) { clearInterval(ctl.timer); return; }
+        if (!form.classList.contains("open") || document.hidden || state.incWait || state.busy) return;
+        refresh();
+      }, QUOTE_REFRESH_MS);
+    };
+    ctl.close = () => clearInterval(ctl.timer);
+    ctl.input = () => ({ from: ctl.from, typed0: typed(0), typed1: typed(1), payBnb: ctl.payBnb });
+    ctl.apply = (plan) => {
+      ctl.sqrt = plan.sqrt;
+      inputs[0].value = plan.need0 ? trimUnits(plan.d0, metas[0].decimals) : "";
+      inputs[1].value = plan.need1 ? trimUnits(plan.d1, metas[1].decimals) : "";
+      relink();
+      paint();
+    };
+    inputs.forEach((input, i) => {
+      input.addEventListener("input", () => {
+        ctl.from = i;
+        relink();
+        paint();
+      });
+    });
+    card.querySelectorAll("[data-fill]").forEach((chip) => {
+      chip.onclick = () => {
+        const i = Number(chip.getAttribute("data-fill"));
+        const pct = BigInt(chip.getAttribute("data-fill-pct"));
+        const max = maxFor(i);
+        if (max == null) return;
+        ctl.from = i;
+        inputs[i].value = trimUnits(max * pct / 100n, metas[i].decimals);
+        relink();
+        // MAX: if the linked side is more than the wallet holds, fill from that side instead.
+        const other = i === 0 ? 1 : 0;
+        const otherMax = maxFor(other);
+        if (pct === 100n && otherMax != null && !inputs[other].disabled) {
+          const linked = typed(other);
+          if (linked != null && linked > otherMax) {
+            ctl.from = other;
+            inputs[other].value = trimUnits(otherMax, metas[other].decimals);
+            relink();
+          }
+        }
+        paint();
+      };
+    });
+    form.querySelectorAll("[data-pay]").forEach((b) => {
+      b.onclick = () => {
+        const next = b.getAttribute("data-pay") === "bnb";
+        if (next === ctl.payBnb) return;
+        ctl.payBnb = next;
+        ctl.balances = [null, null];
+        paint();
+        refresh();
+      };
+    });
+    relink();
+    paint();
+  }
+
+  function incButtonState(ctl, typed0, typed1) {
+    const position = ctl.position;
+    if (!ctl.sqrt) return { ok: false, label: "Reading pool price…" };
+    const desired = incDesired(position, ctl.sqrt, ctl.from, typed0, typed1);
+    if (!desired) return { ok: false, label: "Invalid amount" };
+    if (desired.d0 === 0n && desired.d1 === 0n) return { ok: false, label: "Enter an amount" };
+    const sqrtA = getSqrtRatioAtTick(position.tickLower);
+    const sqrtB = getSqrtRatioAtTick(position.tickUpper);
+    if (incPulled(ctl.sqrt, sqrtA, sqrtB, desired.d0, desired.d1).liquidity === 0n) return { ok: false, label: "Amount too small" };
+    const pay = [incPayMeta(position.meta0, ctl.payBnb), incPayMeta(position.meta1, ctl.payBnb)];
+    const amounts = [desired.d0, desired.d1];
+    for (const i of [0, 1]) {
+      const bal = ctl.balances[i];
+      if (amounts[i] > 0n && bal != null && amounts[i] > bal) return { ok: false, label: "Insufficient " + pay[i].symbol + " balance" };
+    }
+    return { ok: true, label: "Review add liquidity" };
+  }
+
+  function explainIncrease(error) {
+    const parts = [error && error.shortMessage, error && error.reason, error && error.message,
+      error && error.info && error.info.error && error.info.error.message];
+    const raw = parts.filter(Boolean).join(" ");
+    if (/Price slippage check/i.test(raw)) return "The price moved more than your slippage (" + slippageLabel() + ") before the transaction ran. Nothing was deposited. Review the new amounts and try again.";
+    if (/Transaction too old/i.test(raw)) return "The 20-minute deadline passed. Nothing was deposited. Try again.";
+    if (/\bSTF\b/.test(raw)) return "The position manager could not pull a token. Check your balance and the exact approval, then try again.";
+    if (/Not approved/i.test(raw)) return "This wallet does not own this position.";
+    if (/insufficient funds/i.test(raw)) return "Not enough BNB for this amount plus the network fee.";
+    return explain(error);
+  }
+
+  function incCalls(position, plan) {
+    const iface = new ethers.Interface(NPM_ABI);
+    const args = [position.tokenId, plan.d0, plan.d1, plan.min0, plan.min1, deadline()];
+    if (plan.nativeValue > 0n) {
+      return {
+        method: "multicall",
+        args: [[iface.encodeFunctionData("increaseLiquidity", [args]), iface.encodeFunctionData("refundETH", [])]],
+        value: plan.nativeValue
+      };
+    }
+    return { method: "increaseLiquidity", args: [args], value: 0n };
+  }
+
+  function incSteps(plan) {
+    const steps = plan.approvals.map((a) => ({
+      kind: "approve", meta: a.meta, amount: a.amount,
+      label: "Approve " + a.meta.symbol + " (exact amount)",
+      detail: "Exactly " + trimUnits(a.amount, a.meta.decimals) + " " + a.meta.symbol + " for the position manager " + shortAddr(V3_CONFIG.NonfungiblePositionManager) + ". Not unlimited."
+    }));
+    steps.push({
+      kind: "add",
+      label: "Add liquidity",
+      detail: plan.nativeValue > 0n
+        ? "One transaction that sends " + trimUnits(plan.nativeValue, 18) + " BNB. Any BNB it does not use is refunded in the same transaction."
+        : "One transaction. The contract takes at most the amounts shown."
+    });
+    return steps;
+  }
+
+  function paintIncrease(position, plan) {
+    const metas = [position.meta0, position.meta1];
+    $("incPool").textContent = displaySymbol(metas[0]) + " / " + displaySymbol(metas[1]) + " · " + feeLabel(position.fee) + " · #" + position.tokenId.toString();
+    const legs = $("incLegs");
+    legs.textContent = "";
+    [0, 1].forEach((i) => {
+      const amount = i === 0 ? plan.d0 : plan.d1;
+      if (amount === 0n) return;
+      const leg = document.createElement("div");
+      leg.className = "v3-review-leg";
+      const k = document.createElement("span");
+      k.className = "v3-review-k";
+      k.textContent = "You deposit (at most)";
+      const amt = document.createElement("div");
+      amt.className = "v3-review-amt";
+      const strong = document.createElement("strong");
+      strong.textContent = fmtAmount(amount, plan.pay[i].decimals, 8);
+      strong.title = trimUnits(amount, plan.pay[i].decimals);
+      const sym = document.createElement("span");
+      sym.textContent = " " + plan.pay[i].symbol;
+      amt.append(strong, sym);
+      const usd = document.createElement("span");
+      usd.className = "v3-usd";
+      leg.append(k, amt, usd);
+      legs.appendChild(leg);
+      setUsd(usd, metas[i], amount);
+    });
+    const price = incPriceText(position, plan.sqrt, state.posInvert[position.tokenId.toString()] != null
+      ? state.posInvert[position.tokenId.toString()] : positionInvert(position));
+    $("incPrice").textContent = price.cur || "—";
+    const view = price.view;
+    $("incRange").textContent = (view ? (view.minIsZero ? "0" : fmtFloat(view.min)) + " – " + (view.maxIsInf ? "∞" : fmtFloat(view.max)) + " " + price.unit : "—")
+      + (plan.inRange ? " · In range" : " · Out of range");
+    $("incRange").className = plan.inRange ? "v3-impact-ok" : "v3-impact-warn";
+    $("incAfter").innerHTML = amountsHtml(position, plan.after[0], plan.after[1]);
+    $("incMin").textContent = incAmountsText(position, plan.min0, plan.min1, plan.pay);
+    $("incSlip").textContent = slippageLabel() + " · 20 minutes";
+    const ol = $("incSteps");
+    ol.textContent = "";
+    state.incSteps = incSteps(plan);
+    state.incSteps.forEach((step, i) => {
+      const li = document.createElement("li");
+      li.dataset.state = "todo";
+      const title = document.createElement("strong");
+      title.textContent = "Step " + (i + 1) + " of " + state.incSteps.length + ": " + step.label;
+      const detail = document.createElement("span");
+      detail.textContent = step.detail;
+      li.append(title, detail);
+      ol.appendChild(li);
+    });
+    $("incGas").textContent = plan.approvals.length ? "Shown in your wallet (approval first)" : "Estimating…";
+    if (!plan.approvals.length) {
+      const seq = String(Date.now());
+      $("incGas").dataset.seq = seq;
+      const call = incCalls(position, plan);
+      const npm = new ethers.Contract(V3_CONFIG.NonfungiblePositionManager, NPM_ABI, state.rpc);
+      estimateNetworkFee(() => npm[call.method].estimateGas(...call.args, { from: state.user, value: call.value }))
+        .then((text) => { if ($("incGas").dataset.seq === seq) $("incGas").textContent = text; });
+    }
+  }
+
+  function markIncStep(index, status) {
+    const li = $("incSteps").children[index];
+    if (li) li.dataset.state = status;
+    const step = state.incSteps && state.incSteps[index];
+    $("incNow").hidden = !step || status === "done";
+    if (step) {
+      $("incNow").textContent = "Step " + (index + 1) + " of " + state.incSteps.length + ": " + step.label
+        + (status === "active" ? " — confirm in your wallet" : (status === "pending" ? " — waiting for BNB Chain" : ""));
+    }
+  }
+
+  function syncIncConfirm() {
+    const confirm = $("incConfirm");
+    const plan = state.incPlan;
+    const running = !!state.incRunning;
+    let label = state.incRetry ? "Try again" : (plan && plan.approvals.length ? "Approve & add liquidity" : "Add liquidity");
+    if (plan && plan.short) label = "Insufficient " + plan.short.symbol + " balance";
+    if (running) label = "Waiting for wallet…";
+    confirm.textContent = label;
+    confirm.disabled = running || !!state.incPending || !plan || !!plan.short || plan.liquidity === 0n;
+    $("incCancel").disabled = running;
+    $("closeInc").disabled = running;
+  }
+
+  function closeIncrease(accepted) {
+    if (state.incRunning && !accepted) return;
+    if (!state.incWait) return;
+    const resolve = state.incWait;
+    state.incWait = null;
+    resolve(accepted);
+  }
+
+  function incSetPending(next) {
+    state.incPending = next;
+    $("incUpdatedText").textContent = "Price updated — review amounts: "
+      + incAmountsText(state.incPosition, next.d0, next.d1, next.pay)
+      + (next.inRange === state.incPlan.inRange ? "." : (next.inRange ? ". The position is back in range." : ". The position is now out of range."));
+    $("incUpdated").hidden = false;
+    syncIncConfirm();
+  }
+
+  // Review and run "Add liquidity". Resolves true when the deposit is confirmed.
+  async function increasePosition(position, card) {
+    const ctl = card.incCtl;
+    if (!ctl) throw new Error("Open the Add liquidity form first.");
+    const pool = await poolAt(position.meta0.address, position.meta1.address, position.fee);
+    if (!pool || !pool.sqrtPrice) throw new Error("The pool price could not be read.");
+    let plan = await planIncrease(position, ctl.input(), pool.sqrtPrice);
+    if (plan.error) throw new Error(plan.error);
+    if (plan.liquidity === 0n) throw new Error("Those amounts do not add liquidity at the current price.");
+    state.incPosition = position;
+    state.incPlan = plan;
+    state.incPending = null;
+    state.incRetry = false;
+    state.incRunning = false;
+    ctl.apply(plan);
+    paintIncrease(position, plan);
+    $("incUpdated").hidden = true;
+    $("incWarn").hidden = true;
+    $("incNow").hidden = true;
+    $("incAccept").onclick = () => {
+      if (!state.incPending) return;
+      state.incPlan = state.incPending;
+      state.incPending = null;
+      $("incUpdated").hidden = true;
+      ctl.apply(state.incPlan);
+      paintIncrease(position, state.incPlan);
+      syncIncConfirm();
+      $("incConfirm").focus();
+    };
+    syncIncConfirm();
+    $("incModal").classList.add("open");
+    let checking = false;
+    clearInterval(state.incTimer);
+    state.incTimer = setInterval(async () => {
+      if (checking || state.incRunning || document.hidden || !state.incWait) return;
+      checking = true;
+      try {
+        const latest = await poolAt(position.meta0.address, position.meta1.address, position.fee);
+        const base = state.incPending || state.incPlan;
+        if (latest && latest.sqrtPrice && state.incWait && !state.incRunning) {
+          const moved = incMovePpm(base.sqrt, latest.sqrtPrice) > INC_PRICE_MOVE_PPM;
+          const next = await planIncrease(position, { from: base.from, typed0: base.d0, typed1: base.d1, payBnb: base.payBnb }, moved ? latest.sqrtPrice : base.sqrt);
+          if (!next.error && state.incWait && !state.incRunning) {
+            if (moved || next.inRange !== base.inRange) incSetPending(next);
+            else if (!state.incPending) {
+              // Same price: refresh balances, allowances and steps quietly.
+              state.incPlan = next;
+              paintIncrease(position, next);
+              syncIncConfirm();
+            }
+          }
+        }
+      } catch (error) {
+        // Keep the shown amounts; the minimums still protect the deposit on-chain.
+      } finally {
+        checking = false;
+      }
+    }, QUOTE_REFRESH_MS);
+    try {
+      for (;;) {
+        const go = await new Promise((resolve) => { state.incWait = resolve; });
+        if (!go) throw new Error("Cancelled.");
+        state.incRunning = true;
+        $("incWarn").hidden = true;
+        syncIncConfirm();
+        try {
+          const done = await runIncrease(position);
+          if (done) return true;
+        } catch (error) {
+          state.incRetry = true;
+          const text = explainIncrease(error);
+          $("incWarn").textContent = text;
+          $("incWarn").hidden = false;
+          setStatus("positionStatus", "Failed: " + text);
+          const active = $("incSteps").querySelector('[data-state="active"],[data-state="pending"]');
+          if (active) active.dataset.state = "failed";
+          $("incNow").hidden = true;
+        } finally {
+          state.incRunning = false;
+          syncIncConfirm();
+        }
+      }
+    } finally {
+      clearInterval(state.incTimer);
+      state.incTimer = 0;
+      state.incWait = null;
+      state.incRunning = false;
+      $("incModal").classList.remove("open");
+    }
+  }
+
+  // One attempt: exact approvals, fresh price check, simulation, then the deposit.
+  // Returns false when the price moved and the user has to accept new amounts first.
+  async function runIncrease(position) {
+    const spender = V3_CONFIG.NonfungiblePositionManager;
+    let plan = state.incPlan;
+    await ensureChain();
+    // Re-read allowances: an earlier attempt may already have approved.
+    plan = await planIncrease(position, { from: plan.from, typed0: plan.d0, typed1: plan.d1, payBnb: plan.payBnb }, plan.sqrt);
+    if (plan.error) throw new Error(plan.error);
+    if (plan.short) throw new Error("Insufficient " + plan.short.symbol + " balance.");
+    state.incPlan = plan;
+    paintIncrease(position, plan);
+    for (let i = 0; i < plan.approvals.length; i++) {
+      const approval = plan.approvals[i];
+      markIncStep(i, "active");
+      const ok = await ensureAllowance(approval.meta, approval.amount, spender, "positionStatus", {
+        preconfirmed: true,
+        onPending: () => markIncStep(i, "pending")
+      });
+      if (!ok) throw new Error("Approval cancelled.");
+      markIncStep(i, "done");
+    }
+    const addIndex = plan.approvals.length;
+    await ensureChain();
+    const pool = await poolAt(position.meta0.address, position.meta1.address, position.fee);
+    if (!pool || !pool.sqrtPrice) throw new Error("The pool price could not be read.");
+    if (incMovePpm(plan.sqrt, pool.sqrtPrice) > INC_PRICE_MOVE_PPM) {
+      const next = await planIncrease(position, { from: plan.from, typed0: plan.d0, typed1: plan.d1, payBnb: plan.payBnb }, pool.sqrtPrice);
+      if (!next.error && (next.inRange !== plan.inRange || next.d0 !== plan.d0 || next.d1 !== plan.d1 || next.approvals.length)) {
+        incSetPending(next);
+        $("incNow").hidden = true;
+        return false;
+      }
+    }
+    const call = incCalls(position, plan);
+    const reader = new ethers.Contract(spender, NPM_ABI, state.rpc);
+    await withTimeout(reader[call.method].staticCall(...call.args, { from: state.user, value: call.value }), RPC_TIMEOUT_MS, "Simulation timed out. Try again.");
+    markIncStep(addIndex, "active");
+    const npm = new ethers.Contract(spender, NPM_ABI, state.signer);
+    setStatus("positionStatus", "Waiting for signature…");
+    const tx = await npm[call.method](...call.args, { value: call.value });
+    markIncStep(addIndex, "pending");
+    setStatus("positionStatus", "Pending…", tx.hash);
+    await withTimeout(tx.wait(), TX_WAIT_TIMEOUT_MS, "Add liquidity confirmation timed out. Check BscScan.");
+    markIncStep(addIndex, "done");
+    setStatus("positionStatus", "Confirmed. Liquidity added.", tx.hash);
+    await refreshBalances();
+    return true;
   }
 
   async function onPositionAction(position, action, card) {
@@ -4305,6 +4878,10 @@
       const other = card.querySelector('[data-form="' + (action === "add" ? "remove" : "add") + '"]');
       other.classList.remove("open");
       form.classList.toggle("open");
+      if (card.incCtl) {
+        if (action === "add" && form.classList.contains("open")) card.incCtl.open();
+        else card.incCtl.close();
+      }
       return;
     }
     if (!canSign() || !sameAddress(state.positionsOwner, state.user)) {
@@ -4325,59 +4902,15 @@
       if (action === "confirm-remove") await decreasePosition(position, card);
       await loadPositions();
     } catch (error) {
-      setStatus("positionStatus", "Failed: " + explain(error));
+      if (action === "confirm-add" && error && error.message === "Cancelled.") setStatus("positionStatus", "Add liquidity closed.");
+      else if (action !== "confirm-add" || !$("incModal").classList.contains("open")) {
+        setStatus("positionStatus", "Failed: " + (action === "confirm-add" ? explainIncrease(error) : explain(error)));
+      }
     } finally {
       state.txTitle = "";
       state.busy = false;
       syncButtons();
     }
-  }
-
-  async function increasePosition(position, card) {
-    const amount0 = parseAmount(card.querySelector("[data-field=add0]").value, position.meta0.decimals);
-    const amount1 = parseAmount(card.querySelector("[data-field=add1]").value, position.meta1.decimals);
-    if (amount0 == null || amount1 == null) throw new Error("Enter valid amounts.");
-    if (amount0 === 0n && amount1 === 0n) throw new Error("Enter an amount.");
-    const sqrtPrice = await freshSqrtPrice(position);
-    const sqrtA = getSqrtRatioAtTick(position.tickLower);
-    const sqrtB = getSqrtRatioAtTick(position.tickUpper);
-    const liquidity = liquidityForAmounts(sqrtPrice, sqrtA, sqrtB, amount0, amount1);
-    if (liquidity === 0n) throw new Error("Those amounts do not add liquidity at the current price.");
-    const [before0, before1] = amountsForLiquidity(sqrtPrice, sqrtA, sqrtB, liquidity);
-    const bps = readSlippageBps();
-    const min0 = applySlippage(before0, bps);
-    const min1 = applySlippage(before1, bps);
-    const useBnb = !!(card.querySelector("[data-field=useBnb]") && card.querySelector("[data-field=useBnb]").checked);
-    const nativeValue = useBnb
-      ? (isWethAddress(position.meta0.address) ? amount0 : 0n) + (isWethAddress(position.meta1.address) ? amount1 : 0n)
-      : 0n;
-    if (!(useBnb && isWethAddress(position.meta0.address))) {
-      const ok0 = await ensureAllowance(position.meta0, amount0, V3_CONFIG.NonfungiblePositionManager, "positionStatus");
-      if (!ok0) throw new Error("Approval cancelled.");
-    }
-    if (!(useBnb && isWethAddress(position.meta1.address))) {
-      const ok1 = await ensureAllowance(position.meta1, amount1, V3_CONFIG.NonfungiblePositionManager, "positionStatus");
-      if (!ok1) throw new Error("Approval cancelled.");
-    }
-    await ensureChain();
-    const sqrtNow = await freshSqrtPrice(position);
-    const liquidityNow = liquidityForAmounts(sqrtNow, sqrtA, sqrtB, amount0, amount1);
-    if (liquidityNow === 0n) throw new Error("Those amounts do not add liquidity at the current price.");
-    const [used0, used1] = amountsForLiquidity(sqrtNow, sqrtA, sqrtB, liquidityNow);
-    if (used0 < min0 || used1 < min1) throw new Error("The price moved. Review the amounts, then submit again.");
-    const npm = new ethers.Contract(V3_CONFIG.NonfungiblePositionManager, NPM_ABI, state.signer);
-    const increaseArgs = [position.tokenId, amount0, amount1, min0, min1, deadline()];
-    setStatus("positionStatus", "Waiting for signature…");
-    const tx = nativeValue > 0n
-      ? await npm.multicall([
-          npm.interface.encodeFunctionData("increaseLiquidity", [increaseArgs]),
-          npm.interface.encodeFunctionData("refundETH", [])
-        ], { value: nativeValue })
-      : await npm.increaseLiquidity(increaseArgs);
-    setStatus("positionStatus", "Pending…", tx.hash);
-    await withTimeout(tx.wait(), TX_WAIT_TIMEOUT_MS, "Add liquidity confirmation timed out. Check BscScan.");
-    setStatus("positionStatus", "Confirmed.", tx.hash);
-    await refreshBalances();
   }
 
   async function decreasePosition(position, card) {
@@ -5174,6 +5707,9 @@
     $("closeReview").onclick = () => closeReview(false);
     $("reviewCancel").onclick = () => closeReview(false);
     $("reviewConfirm").onclick = () => closeReview(true);
+    $("closeInc").onclick = () => closeIncrease(false);
+    $("incCancel").onclick = () => closeIncrease(false);
+    $("incConfirm").onclick = () => closeIncrease(true);
     $("btnSwitchChain").onclick = async () => {
       try { await switchToBnb(); } catch (error) { setStatus("swapStatus", explain(error)); }
     };
@@ -5288,6 +5824,7 @@
       if (event.target.classList && event.target.classList.contains("modal-overlay")) {
         if (event.target.id === "approveModal") closeApproval(false);
         else if (event.target.id === "reviewModal") closeReview(false);
+        else if (event.target.id === "incModal") closeIncrease(false);
         else if (event.target.id === "settingsModal") closeSettings();
         else event.target.classList.remove("open");
       }
@@ -5296,6 +5833,7 @@
       if (event.key !== "Escape") return;
       closeApproval(false);
       closeReview(false);
+      closeIncrease(false);
       if ($("settingsModal").classList.contains("open")) closeSettings();
       $("walletModal").classList.remove("open");
       $("tokenModal").classList.remove("open");
