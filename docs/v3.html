@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>SoneVibe V3 — Swap &amp; Concentrated Liquidity on BNB Chain</title>
-  <meta name="description" content="Swap tokens and provide concentrated liquidity on SoneVibe V3, a DEX on BNB Chain. Live on-chain prices, TVL, 24h volume and fees. Exact-amount approvals. Fees are variable, not guaranteed.">
+  <title>SoneVibe DEX V3 — Swap &amp; Concentrated Liquidity on BNB Chain</title>
+  <meta name="description" content="Swap tokens and provide concentrated liquidity on SoneVibe DEX V3, on BNB Chain. Live on-chain prices, TVL, 24h volume and fees. Exact-amount approvals. Fees are variable, not guaranteed.">
   <link rel="canonical" href="https://sonevibe.github.io/Lending/v3.html">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="index, follow">
@@ -11,7 +11,7 @@
   <meta name="color-scheme" content="dark">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="SoneVibe">
-  <meta property="og:title" content="SoneVibe V3 — Swap &amp; Concentrated Liquidity on BNB Chain">
+  <meta property="og:title" content="SoneVibe DEX V3 — Swap &amp; Concentrated Liquidity on BNB Chain">
   <meta property="og:description" content="Swap and provide concentrated liquidity on BNB Chain. Live on-chain prices, TVL, 24h volume and fees.">
   <meta property="og:url" content="https://sonevibe.github.io/Lending/v3.html">
   <meta property="og:image" content="https://sonevibe.github.io/Lending/icons/sonevibe.png">
@@ -22,7 +22,7 @@
   <meta name="twitter:card" content="summary">
   <meta name="twitter:site" content="@Sonevibe">
   <meta name="twitter:creator" content="@Real_Dennis_S_F">
-  <meta name="twitter:title" content="SoneVibe V3 — Swap &amp; Concentrated Liquidity on BNB Chain">
+  <meta name="twitter:title" content="SoneVibe DEX V3 — Swap &amp; Concentrated Liquidity on BNB Chain">
   <meta name="twitter:description" content="Swap and provide concentrated liquidity on BNB Chain. Live on-chain prices, TVL, 24h volume and fees.">
   <meta name="twitter:image" content="https://sonevibe.github.io/Lending/icons/sonevibe.png">
   <meta name="twitter:image:alt" content="SoneVibe logo">
@@ -39,7 +39,7 @@
       {
         "@type": "WebApplication",
         "@id": "https://sonevibe.github.io/Lending/v3.html#app",
-        "name": "SoneVibe V3",
+        "name": "SoneVibe DEX V3",
         "url": "https://sonevibe.github.io/Lending/v3.html",
         "description": "Decentralized exchange on BNB Chain for token swaps and concentrated liquidity positions. Prices, TVL, volume and fees are read from the chain. Fees are variable, not guaranteed.",
         "applicationCategory": "FinanceApplication",
@@ -66,7 +66,7 @@
         "@type": "BreadcrumbList",
         "itemListElement": [
           { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://sonevibe.github.io/Lending/" },
-          { "@type": "ListItem", "position": 2, "name": "SoneVibe V3", "item": "https://sonevibe.github.io/Lending/v3.html" }
+          { "@type": "ListItem", "position": 2, "name": "SoneVibe DEX V3", "item": "https://sonevibe.github.io/Lending/v3.html" }
         ]
       }
     ]
@@ -88,7 +88,7 @@
       <a href="index.html" class="nav-link">Home</a>
       <a href="swap.html" class="nav-link">Swap</a>
       <a href="pools.html" class="nav-link">Liquidity Pools</a>
-      <a href="v3.html" class="nav-link active" aria-current="page">V3</a>
+      <a href="v3.html" class="nav-link active" aria-current="page" title="SoneVibe DEX V3" aria-label="SoneVibe DEX V3">DEX V3</a>
       <a href="analytics.html" class="nav-link">Analytics</a>
       <a href="docs.html" class="nav-link">Docs</a>
       <details class="nav-more">
@@ -105,7 +105,7 @@
     <main class="main-content" id="main">
       <header>
         <div>
-          <h1 class="v3-page-title">SoneVibe V3</h1>
+          <h1 class="v3-page-title">SoneVibe DEX V3</h1>
           <p class="v3-page-sub">Swap and concentrated liquidity on BNB Chain</p>
         </div>
         <div class="nav-group">
@@ -138,12 +138,12 @@
         </div>
         <div class="v3-hero-grid">
           <div class="v3-metric">
-            <div class="v3-metric-label">TVL <i class="v3-info" tabindex="0" role="img" aria-label="About TVL" title="Total value locked: tokens held by the SoneVibe V3 pool contracts, valued with on-chain prices. Tokens that cannot be priced on-chain are not counted.">i</i></div>
+            <div class="v3-metric-label">TVL <i class="v3-info" tabindex="0" role="img" aria-label="About TVL" title="Total value locked: tokens held by the SoneVibe DEX V3 pool contracts, valued with on-chain prices. Tokens that cannot be priced on-chain are not counted.">i</i></div>
             <div class="v3-metric-value" id="heroTvl"><span class="v3-skel v3-skel-lg"></span></div>
             <div class="v3-metric-sub" id="heroTvlSub">&nbsp;</div>
           </div>
           <div class="v3-metric">
-            <div class="v3-metric-label">24h volume <i class="v3-info" tabindex="0" role="img" aria-label="About 24h volume" title="Sum of SoneVibe V3 swaps in the last 24 hours, read from BNB Chain swap logs and valued at the current on-chain price.">i</i></div>
+            <div class="v3-metric-label">24h volume <i class="v3-info" tabindex="0" role="img" aria-label="About 24h volume" title="Sum of SoneVibe DEX V3 swaps in the last 24 hours, read from BNB Chain swap logs and valued at the current on-chain price.">i</i></div>
             <div class="v3-metric-value" id="heroVol"><span class="v3-skel v3-skel-lg"></span></div>
             <div class="v3-metric-sub" id="heroVolSub">&nbsp;</div>
           </div>
@@ -163,7 +163,7 @@
 
       <div id="deployBanner" class="v3-banner" role="status">
         <strong>Verifying contracts on BNB Chain…</strong>
-        <span> Checking the SoneVibe V3 contracts before enabling actions.</span>
+        <span> Checking the SoneVibe DEX V3 contracts before enabling actions.</span>
       </div>
       <div id="chainBanner" class="v3-banner" role="status" hidden>
         <strong>Wrong network.</strong>
@@ -264,7 +264,7 @@
             <h3 class="v3-section-title">Your positions</h3>
             <button type="button" class="btn-ghost" id="btnRefreshPositions">Refresh</button>
           </div>
-          <p class="v3-subtitle">Your SoneVibe V3 liquidity, read live from BNB Chain. Fees are variable, not guaranteed.<i class="v3-info" tabindex="0" role="img" aria-label="How this is calculated" title="Each position is an NFT on BNB Chain. Token amounts come from the position's liquidity, the current pool price and its price range. Unclaimed fees are simulated on-chain. No indexer is used.">i</i></p>
+          <p class="v3-subtitle">Your SoneVibe DEX V3 liquidity, read live from BNB Chain. Fees are variable, not guaranteed.<i class="v3-info" tabindex="0" role="img" aria-label="How this is calculated" title="Each position is an NFT on BNB Chain. Token amounts come from the position's liquidity, the current pool price and its price range. Unclaimed fees are simulated on-chain. No indexer is used.">i</i></p>
           <div class="v3-watch-row" id="watchRow">
             <input type="text" id="watchAddress" placeholder="View any address (read-only), e.g. 0x…" autocomplete="off" spellcheck="false" aria-label="Wallet address to view (read-only)">
             <button type="button" class="btn-ghost" id="btnWatch">View</button>
@@ -278,12 +278,13 @@
       <section id="panelPools" class="v3-panel wide" role="tabpanel" hidden>
         <div class="glass-panel">
           <div class="v3-split">
-            <h3 class="v3-section-title">SoneVibe V3 pools</h3>
+            <h3 class="v3-section-title">SoneVibe DEX V3 pools</h3>
             <button type="button" class="btn-ghost" id="btnRefreshPools">Refresh</button>
           </div>
-          <p class="v3-subtitle">Pools found on the SoneVibe V3 factory for the listed tokens, read live from BNB Chain.<i class="v3-info" tabindex="0" role="img" aria-label="How this is calculated" title="Every listed token pair is checked on every enabled fee tier with factory.getPool. TVL is the tokens held by the pool contract, valued with on-chain prices.">i</i></p>
+          <p class="v3-subtitle">Pools found on the SoneVibe DEX V3 factory for the listed tokens, read live from BNB Chain.<i class="v3-info" tabindex="0" role="img" aria-label="How this is calculated" title="Every listed token pair is checked on every enabled fee tier with factory.getPool. TVL is the tokens held by the pool contract, valued with on-chain prices.">i</i></p>
           <div id="poolList" class="v3-pool-list v3-mt-14" aria-live="polite"></div>
           <p class="v3-note" id="poolNote">Price and TVL are read live. 24h volume, fees and fee APR come from BNB Chain swap logs, rebuilt about every 15 minutes; they are hidden when that data is older than 2 hours. Fee APR is variable, not guaranteed, and shown as — for pools under $1,000 TVL.</p>
+          <p class="v3-note">Prefer a simple full-range pool with a flat 0.25% fee? <a href="pools.html">Open the V2 liquidity pools →</a></p>
         </div>
       </section>
 
@@ -319,7 +320,7 @@
             <div class="token-flex-main">
               <input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" id="initPrice" class="swap-input-pro" placeholder="0">
             </div>
-            <p class="v3-note">This pool does not exist yet on SoneVibe V3. Enter the starting market price. The pool is created, initialized and funded in one transaction.</p>
+            <p class="v3-note">This pool does not exist yet on SoneVibe DEX V3. Enter the starting market price. The pool is created, initialized and funded in one transaction.</p>
           </div>
 
           <div class="v3-section-label">
@@ -424,7 +425,7 @@
           <div class="v3-protocol-item">
             <span class="v3-protocol-label">Enabled fee tiers</span>
             <strong id="statTiers"><span class="v3-skel v3-skel-sm"></span></strong>
-            <span class="v3-protocol-sub">Read live from the SoneVibe V3 factory.</span>
+            <span class="v3-protocol-sub">Read live from the SoneVibe DEX V3 factory.</span>
           </div>
           <div class="v3-protocol-item">
             <span class="v3-protocol-label">BNB price source</span>

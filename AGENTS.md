@@ -11,7 +11,7 @@ SoneVibe, a DEX on BNB Chain (chainId 56). The site in `docs/` is served by GitH
 | Path | Contents |
 | --- | --- |
 | `docs/` | Static site, no build step. Shared: `css/style.css`, `css/swap-*.css`, `nav.js`, `config.js` |
-| `docs/v3.html`, `docs/js/v3.js`, `docs/css/v3.css` | SoneVibe V3 app (swap, positions, new position, pools) |
+| `docs/v3.html`, `docs/js/v3.js`, `docs/css/v3.css` | SoneVibe DEX V3 app (swap, positions, new position, pools) |
 | `docs/data/v3-stats.json` | Stats written by `scripts/v3-stats` (do not edit by hand) |
 | `docs/llms.txt`, `docs/agents.json`, `docs/pools.json`, `docs/abi/`, `docs/deployments/` | Machine-readable data for integrators (`deployments/bsc.json` and `abi/v3/` for V3) |
 | `scripts/v3-stats/` | Node 20 indexer and `verify-deployment.mjs` (ethers pinned in `package-lock.json`) |
@@ -48,7 +48,7 @@ These are non-negotiable:
 5. Keep the SRI `integrity` attributes on CDN scripts. Do not add new CDNs, trackers, analytics, or private-key / seed-phrase inputs.
 6. Show only real data from the chain or from the stats file. Never invent TVL, volume or APR. Label APR "variable, not guaranteed".
 7. Do not change contract addresses.
-8. User-facing brand is "SoneVibe V3" and UI text is in English.
+8. User-facing brand is "SoneVibe DEX V3" (short nav label "DEX V3"; URL stays `v3.html`) and UI text is in English.
 
 ## Contract addresses (BNB Chain)
 

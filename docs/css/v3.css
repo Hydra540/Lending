@@ -517,3 +517,50 @@ button.btn-primary-pro.is-danger { background: linear-gradient(135deg, #dc2626, 
 .v3-steps li[data-state="failed"] { border-color: rgba(255,85,85,.45); }
 .v3-steps li[data-state="failed"]::before { border-color: #ff7b7b; }
 @media (prefers-reduced-motion: reduce) { .v3-steps li::before { animation: none !important; } }
+
+/* Position cards on phones: one token amount per line, full-width actions, 44px tap targets */
+@media (max-width: 600px) {
+  .v3-pcard .detail-row > span:first-child { flex: 0 0 auto; white-space: nowrap; }
+  .v3-pcard .v3-amt-lines { flex-direction: column; align-items: flex-end; gap: 2px; }
+  .v3-pcard .v3-amt-lines .v3-plus { display: none; }
+  .v3-pcard .v3-amt-lines > span { white-space: nowrap; }
+  .v3-pcard .v3-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .v3-pcard .v3-actions > button { width: 100%; min-width: 0; padding: 0 10px; white-space: normal; line-height: 1.2; }
+  .v3-pcard .v3-actions > [data-act="collect"], .v3-pcard .v3-actions > [data-act="burn"] { grid-column: 1 / -1; }
+  .v3-pcard .v3-actions > button:only-child { grid-column: 1 / -1; }
+  .v3-pcard .v3-mini { min-height: 44px; padding: 0 14px; }
+  .v3-pcard .v3-receive-bnb { min-height: 44px; margin-top: 0; line-height: 1.3; }
+  .v3-pcard .v3-receive-bnb input { width: 20px; height: 20px; flex: 0 0 auto; }
+  .v3-pcard .v3-links { gap: 4px 16px; }
+  .v3-pcard .v3-links a { display: inline-flex; align-items: center; min-height: 44px; }
+  .v3-pcard .v3-more summary { min-height: 44px; display: flex; align-items: center; gap: 6px; }
+  .v3-pcard .v3-more .detail-row > span:last-child { white-space: nowrap; }
+  .v3-pcard .v3-fees .btn-ghost, .v3-pcard .v3-pct-input { min-height: 44px; }
+  .v3-pcard .v3-check:not(.v3-receive-bnb) { min-height: 44px; margin-top: 4px; line-height: 1.3; }
+  .v3-pcard .v3-check input { width: 20px; height: 20px; flex: 0 0 auto; }
+  .v3-inc .v3-bal { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; width: 100%; margin-left: 0; }
+  .v3-inc .v3-bal .balance-label { grid-column: 1 / -1; text-align: right; }
+  .v3-inc .v3-bal .sp-chip { min-height: 44px; padding: 0 4px; }
+  .v3-inc .v3-inc-pay button { min-height: 44px; }
+}
+@media (max-width: 360px) {
+  .v3-pcard .v3-pstat strong { font-size: .85rem; }
+  .v3-pcard .detail-row { gap: 8px; font-size: .85rem; }
+  .v3-pcard .detail-row > span:first-child { flex: 0 1 auto; white-space: normal; min-width: 0; }
+  .v3-pcard .v3-amt { flex: 0 0 auto; }
+}
+/* Narrow phones: the swap header tools wrap instead of pushing the page sideways */
+@media (max-width: 400px) {
+  .v3-card-head { flex-wrap: wrap; row-gap: 6px; }
+  .v3-head-tools { margin-left: auto; justify-content: flex-end; min-width: 0; max-width: 100%; gap: 2px; }
+  .v3-slip-pill { padding-left: 8px; padding-right: 8px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .v3-tabs .btn-ghost { white-space: normal; line-height: 1.15; text-overflow: clip; }
+}
+/* Phones: 44px tap targets for the main controls */
+@media (max-width: 600px) {
+  .v3-tabs .btn-ghost, #btnRefreshPools, #btnRefreshPositions, #btnWatch, .v3-pool-actions button { min-height: 44px; }
+  .v3-step { width: 44px; height: 44px; }
+  .v3-slip-pill, .v3-panel .v3-mini { min-height: 44px; }
+  .v3-panel details > summary { min-height: 44px; display: flex; align-items: center; gap: 6px; }
+  #btnHalf, #btnMax, #panelNew .sp-chip { min-height: 36px; padding-left: 10px; padding-right: 10px; }
+}
